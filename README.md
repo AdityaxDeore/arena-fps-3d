@@ -1,37 +1,32 @@
-# Arena FPS 3D — Multiplayer
+# Arena FPS 3D v2 — Multiplayer Browser FPS
 
-High-poly Blender container-yard FPS in Three.js. Playable in Chrome, smooth on integrated GPUs via adaptive quality tiers.
+Play: https://adityaxdeore.github.io/arena-fps-3d/
+Suburb: https://adityaxdeore.github.io/arena-fps-3d/?map=suburb
 
-**Play:** https://adityaxdeore.github.io/arena-fps-3d/
+Daylight industrial **Dockyard** + suburb **Larkspur Lane** (sniper street), Three.js, Chrome playable, adaptive quality for integrated GPUs.
 
-![Menu](docs/shot-menu.png)
-![Gameplay](docs/shot-game.png)
-![Blender Cycles render](docs/blender-render.png)
+![Dockyard](docs/shot-industrial.png)
+![Larkspur](docs/shot-suburb.png)
+![Blender objects](docs/blender-v2-objects.png)
 
-## Multiplayer (actually working)
-- **HOST ROOM**: pick a room code (e.g. `ARENA1`), click HOST.
-- **JOIN ROOM**: friends open the same link, enter the **same code**, click JOIN.
-- Real WebRTC peer-to-peer via PeerJS (host-relay): position/rotation/health/kills sync at 12 Hz, shooting tracers, hit/headshot damage, deaths, killfeed, scoreboard.
-- 5 server-style bots (simulated by host, snapshots synced to guests) fill the match — solo play always works.
-- Note: P2P needs both players online simultaneously; strict NATs may need a TURN relay (not included).
+## Features
+- Multiplayer: HOST ROOM code, friends JOIN same code (PeerJS/WebRTC host-relay, state/shoot/hit/death/bot sync @~16Hz) + 5 bots solo
+- Bots: grid A* pathfinding, line-of-sight, strafe/engage, wall-occluded shots
+- 3 weapons (1/2/3): VK-7 rifle, Kite SMG, Longshot sniper (scope ADS) — detailed viewmodels, gloved hands/fingers, sleeves, recoil/bob/reload
+- Maps: corrugated ISO containers (true size), warehouse, tanks, gantry crane, pipe racks, drums / houses, fences, trees, grass, bus, mailboxes
+- Destructible crates + exploding barrels, AABB/cylinder physics, step-up, gravity/jump
+- HUD: minimap, killfeed, scoreboard, hitmarker, damage vignette, ammo/health/FPS
+- Graphics: ACES, PMREM sky env, bloom, SMAA, soft shadows, procedural PBR textures/normal maps, AUTO/ULTRA/HIGH/SMOOTH dynamic tiers
+- Blender: `blender/build_v2_objects.py` → `arena_fps_v2.blend`, `public/models/v2_objects.glb` (81,896 tris), Cycles render `docs/blender-v2-objects.png`
 
 ## Controls
-WASD move · mouse aim · click fire · RMB ADS · Shift sprint · Space jump · R reload.
-Touch: left joystick, drag right side to aim, FIRE/ADS/JUMP/RLD buttons.
+WASD move · mouse aim · click fire · RMB ADS · Shift sprint · Space jump · R reload · 1/2/3 weapons · touch joystick/buttons
 
-## Graphics
-Blender-built high-poly arena (corrugated containers, crane, floodlight towers, skyline with emissive windows), detailed rifle viewmodel + character (GLB, PBR), dusk sky shader, planar wet-concrete reflection, puddles, volumetric floodlight cones, dust/stars, ACES tone mapping, UnrealBloom, SMAA, PCF soft shadows, tracers/sparks/muzzle flash, recoil/bob/FOV kick, synthesized audio.
-AUTO quality scales pixel ratio/bloom/reflection/shadows by measured FPS for 60fps on no-dedicated-GPU laptops; ULTRA/HIGH/SMOOTH can be forced.
-
-## Develop
+## Dev
 ```bash
-npm install
-npm run dev
-npm test          # multiplayer protocol simulation test
-npm run build
-npm run deploy    # GitHub Pages
-blender -b --python blender/build_assets.py   # regenerate assets + Cycles render
+npm install && npm run dev
+npm run build && npm test
+blender -b --python blender/build_v2_objects.py
+npm run deploy   # GitHub Pages
 ```
-Assets: `blender/arena_fps.blend`, `public/models/{arena,rifle,character}.glb`.
-
-MIT © Aditya Chandrajit Deore
+Plan: `docs/V2_PLAN.md` (Claude Code Opus, plan-first).

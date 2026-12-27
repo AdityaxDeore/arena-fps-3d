@@ -7,9 +7,10 @@
 #ammo{position:absolute;right:20px;bottom:16px;font-size:34px;font-weight:900;text-shadow:0 2px 8px #000}
 #feed{position:absolute;right:18px;top:16px;text-align:right;font-size:13px;line-height:1.7;text-shadow:0 1px 5px #000}
 #board{position:absolute;left:18px;top:16px;font-size:13px;line-height:1.7;background:rgba(0,0,0,.35);padding:8px 12px;border-radius:10px}
-#map{position:absolute;right:18px;bottom:74px;width:120px;height:120px;background:rgba(0,0,0,.4);border:1px solid #ffffff44;border-radius:10px}
+#weapon{position:absolute;right:20px;bottom:60px;font-weight:800;font-size:13px;letter-spacing:1px;text-shadow:0 2px 8px #000}
+#map{position:absolute;right:18px;bottom:88px;width:120px;height:120px;background:rgba(0,0,0,.4);border:1px solid #ffffff44;border-radius:10px}
 #hit{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);color:#ffd166;font-weight:900;opacity:0}
-#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 80%,rgba(255,110,40,.25),transparent 60%),linear-gradient(rgba(5,3,10,.25),rgba(5,3,10,.72))}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(rgba(8,14,22,.18),rgba(8,14,22,.66))}
 .card{text-align:center;padding:28px;max-width:560px;width:92%}
 h1{font-size:clamp(38px,8vw,72px);letter-spacing:2px}h1 span{color:#ff7a2f}
 p{opacity:.88;margin:10px 0;line-height:1.55}input,select{pointer-events:auto;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#16101fcc;color:#fff;font-size:16px;margin:4px;text-transform:uppercase}
@@ -23,13 +24,13 @@ button.alt{background:#26324a}.small{font-size:13px;opacity:.75}
 </style></head><body>
 <div id="dmg"></div>
 <div id="hud"><div id="cross">+</div><div id="hit">HIT</div><div id="board"></div><div id="feed"></div>
-<div id="stats">❤ 100 &nbsp; K 0 / D 0</div><div id="ammo">30</div><canvas id="map" width="120" height="120"></canvas></div>
+<div id="weapon"></div><div id="stats">❤ 100 &nbsp; K 0 / D 0</div><div id="ammo">30</div><canvas id="map" width="120" height="120"></canvas></div>
 <div id="touch"><button class="tbtn" id="joy">MOVE</button><button class="tbtn" id="fire">FIRE</button><button class="tbtn" id="jump">JUMP</button><button class="tbtn" id="rld">RLD</button><button class="tbtn" id="ads">ADS</button></div>
 <div id="menu"><div class="card"><h1>ARENA <span>FPS</span></h1>
-<p>Multiplayer container-yard shooter. Host a room code, friends join with same code — real WebRTC sync. Solo? 5 bots fight you.</p>
+<p>Daylight industrial Dockyard + suburb Larkspur. Host a room code, friends join same code — real WebRTC. Solo? 5 bots pathfind and fight you.</p>
 <input id="name" value="ADITYA" maxlength="12"/><input id="room" value="ARENA1" maxlength="10"/>
-<select id="quality"><option value="auto">AUTO quality</option><option value="ultra">ULTRA</option><option value="high">HIGH</option><option value="smooth">SMOOTH</option></select><br/>
+<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="weaponsel"><option value="0">VK-7 RIFLE</option><option value="1">KITE SMG</option><option value="2">LONGSHOT SNIPER</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="ultra">ULTRA</option><option value="high">HIGH</option><option value="smooth">SMOOTH</option></select><br/>
 <button id="host">HOST ROOM</button><button id="join" class="alt">JOIN ROOM</button><button id="solo" class="alt">SOLO vs BOTS</button>
-<p class="small">WASD move · mouse aim · click fire · RMB ADS · Shift sprint · Space jump · R reload · Tab scoreboard<br/>Loading high-poly Blender arena… <span id="load">0%</span></p>
+<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · 1/2/3 weapons<br/> <span id="load">0%</span></p>
 <p class="small" id="status"></p></div></div>
 <script type="module" src="/src/main.ts"></script></body></html>
