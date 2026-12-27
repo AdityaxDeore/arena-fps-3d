@@ -1,0 +1,12 @@
+import {chromium} from 'playwright-core';
+const exe=`${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell`;
+const b=await chromium.launch({executablePath:exe,args:['--no-sandbox','--use-angle=swiftshader']});
+const pg=await b.newPage({viewport:{width:1024,height:576}});
+pg.on('pageerror',e=>console.log('ERR',String(e)));
+await pg.goto('http://127.0.0.1:8951/?q='+process.argv[2],{waitUntil:'domcontentloaded'});
+await pg.waitForFunction(()=>window.__fps?.getState().tris>100000,null,{timeout:180000,polling:500});
+await pg.evaluate(()=>window.__fps.startSolo());
+await pg.waitForTimeout(4000);
+await pg.screenshot({path:'docs/shot-game.png',timeout:120000});
+console.log(await pg.evaluate(()=>window.__fps.getState()));
+await b.close();
