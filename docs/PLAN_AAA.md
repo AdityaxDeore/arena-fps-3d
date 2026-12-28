@@ -1,9 +1,9 @@
-# PLAN_AAA — Strike Protocol: Neon Siege (28 Dec 2026)
+# PLAN_AAA — Strike Protocol:  (28 Dec 2026)
 
 ## Status of this chunk: rebrand only; the rest is blocked or out of scope
 | Item | State |
 |---|---|
-| In-game title → STRIKE PROTOCOL: NEON SIEGE (menu + tab title; repo stays `arena-fps-3d`) | DONE |
+| In-game title → STRIKE PROTOCOL (menu + tab title; repo stays `arena-fps-3d`) | DONE |
 | New CC0 assets (desert HDRI, sand PBR, gun models) | BLOCKED: network calls (Poly Haven / ambientCG) needed approval and were not granted in this session, so no licence check was possible. Nothing added |
 | Desert hero map | NOT STARTED: needs a desert HDRI and sand/rust PBR first |
 | M4 / AWM / P90 / M249 / flamethrower | NOT STARTED: repo has 2 CC0 guns (pistol, sniper), each with a Blender-prepped arms rig. Each new gun needs a model and an arms rig |
