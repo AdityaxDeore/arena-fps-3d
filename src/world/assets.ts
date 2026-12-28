@@ -1,0 +1,46 @@
+// CC0 PBR texture sets (Poly Haven / ambientCG, see CREDITS.md), fetched by scripts/fetch_assets.py.
+// Geometry UVs are in metres, so every texture repeats at 1 / (real-world tile size).
+import * as THREE from 'three';
+import manifest from './asset_manifest.json';
+
+export type TexKey = keyof typeof manifest.tex;
+/** diffuse + OpenGL normal + ARM (R = AO, G = roughness, B = metalness) */
+export type PBRSet = { map: THREE.Texture; normalMap: THREE.Texture; arm: THREE.Texture; tile: number };
+
+const BASE = import.meta.env.BASE_URL + 'assets/';
+const all: THREE.Texture[] = [];
+let aniso = 8;
+
+function load(loader: THREE.TextureLoader, file: string, srgb: boolean, tile: number) {
+  return loader.loadAsync(BASE + 'tex/' + file).then(t => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.setScalar(1 / tile);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = aniso;
+    all.push(t);
+    return t;
+  });
+}
+
+/** Load every texture set listed in the manifest; resolves once all are on the CPU. */
+export async function loadTextures(onProgress?: (f: number) => void) {
+  const mgr = new THREE.LoadingManager();
+  if (onProgress) mgr.onProgress = (_u, n, total) => onProgress(n / total);
+  const loader = new THREE.TextureLoader(mgr);
+  const keys = Object.keys(manifest.tex) as TexKey[];
+  const sets = await Promise.all(keys.map(async k => {
+    const tile = manifest.tex[k].tile;
+    const [map, normalMap, arm] = await Promise.all([
+      load(loader, `${k}_diff.webp`, true, tile), load(loader, `${k}_nor.jpg`, false, tile), load(loader, `${k}_arm.jpg`, false, tile)]);
+    return [k, { map, normalMap, arm, tile }] as const;
+  }));
+  return Object.fromEntries(sets) as Record<TexKey, PBRSet>;
+}
+
+/** anisotropic filtering per quality tier (grazing-angle ground detail is the main win) */
+export function setAnisotropy(n: number) {
+  aniso = n;
+  for (const t of all) if (t.anisotropy !== n) { t.anisotropy = n; t.needsUpdate = true; }
+}
+
+export const hdriUrl = (key: keyof typeof manifest.hdri) => import.meta.env.BASE_URL + manifest.hdri[key].file;

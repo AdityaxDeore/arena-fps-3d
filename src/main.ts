@@ -4,6 +4,8 @@ import { Gfx } from './core/renderer';
 import { CollisionWorld } from './physics/collision';
 import { Batcher } from './world/batch';
 import { makeMats } from './world/materials';
+import { loadTextures, setAnisotropy, hdriUrl } from './world/assets';
+import { loadSky } from './world/env';
 import * as P from './world/props';
 import { mulberry32 } from './core/rng';
 import { roomPeerId, validMsg, relayTargets, damageFor, Msg } from './net';
@@ -13,42 +15,54 @@ const MAP=params.get('map')==='suburb'?'suburb':'industrial';
 const scene=new THREE.Scene(); scene.fog=new THREE.Fog(0xcfe4f2,70,240);
 const camera=new THREE.PerspectiveCamera(74,1,0.03,500);
 const gfx=new Gfx(scene,camera); const renderer=gfx.renderer;
-// sky + sun + PMREM env
-const sky=new THREE.Mesh(new THREE.SphereGeometry(380,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
-vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-fragmentShader:`varying vec3 v;void main(){vec3 d=normalize(v);float h=max(d.y,0.);
-vec3 c=mix(vec3(.86,.92,.97),vec3(.18,.42,.78),pow(h,.55));
-float s=pow(max(dot(d,normalize(vec3(.55,.62,.35))),0.),900.);c+=vec3(1.,.92,.75)*s*8.;
-float s2=pow(max(dot(d,normalize(vec3(.55,.62,.35))),0.),18.);c+=vec3(1.,.85,.6)*s2*.22;
-gl_FragColor=vec4(c,1.);}`}));
-scene.add(sky);
-const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
-const sun=new THREE.DirectionalLight(0xfff1d8,3.2); sun.position.set(55,62,35); sun.castShadow=true;
+// CC0 HDRI sky (background + PMREM IBL) and PBR texture sets load together; procedural dome only if the HDRI fails
+const [tex,skyInfo]=await Promise.all([
+  loadTextures(f=>{$('load').textContent='loading '+Math.round(f*100)+'%';}),
+  loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null)]);
+const sunOff=new THREE.Vector3(55,62,35);
+if(skyInfo){
+  // sun follows the HDRI's sun; haze takes the HDRI's horizon colour so distant geometry melts into the sky
+  sunOff.copy(skyInfo.sunDir).multiplyScalar(90);
+  scene.environmentIntensity=0.8; scene.backgroundIntensity=1;
+  (scene.fog as THREE.Fog).color.copy(skyInfo.horizon);
+}else{
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(380,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+  vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:`varying vec3 v;void main(){vec3 d=normalize(v);float h=max(d.y,0.);
+  vec3 c=mix(vec3(.86,.92,.97),vec3(.18,.42,.78),pow(h,.55));gl_FragColor=vec4(c,1.);}`}));
+  scene.add(sky);
+  const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
+}
+const sun=new THREE.DirectionalLight(0xfff1de,3.0); sun.position.copy(sunOff); sun.castShadow=true;
 sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,far:220});
 sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.03; scene.add(sun,sun.target);
-scene.add(new THREE.HemisphereLight(0xbdd8f2,0x8a7a62,0.75));
-gfx.onTier(t=>{sun.shadow.mapSize.setScalar([1024,2048,4096][t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}});
+// pure-sky HDRIs have a dark lower hemisphere and there is no GI: a warm hemisphere fill stands in for sunlit-concrete bounce
+scene.add(new THREE.HemisphereLight(0xc4d8ec,0xa89c8a,skyInfo?0.55:0.75));
+const maxAniso=renderer.capabilities.getMaxAnisotropy();
+gfx.onTier(t=>{sun.shadow.mapSize.setScalar([1024,2048,4096][t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}
+  setAnisotropy(Math.min(maxAniso,[4,8,16][t]));});
 // world build
 const col=new CollisionWorld(); col.bounds={minX:-46,maxX:46,minZ:-34,maxZ:34};
-const mats=makeMats(); const batch=new Batcher();
+const mats=makeMats(tex); const batch=new Batcher();
 const kit:P.Kit={b:batch,m:mats,col,rng:mulberry32(1337)};
 const minimapShapes:{x:number;z:number;sx:number;sz:number;c:string}[]=[];
+/** PlaneGeometry with UVs in metres (textures repeat at their real-world size) */
+function metrePlane(w:number,h:number){const g=new THREE.PlaneGeometry(w,h),uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*w,uv.getY(i)*h);return g;}
 function groundMat(){return MAP==='suburb'?new THREE.MeshStandardMaterial({color:0x6f9a4a,roughness:1}):mats.ground;}
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(220,180),groundMat());
+const ground=new THREE.Mesh(metrePlane(220,180),groundMat());
 ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
-if(mats.ground.map){mats.ground.map.repeat.set(28,22);}
 const B=(sx:number,sy:number,sz:number,x:number,y:number,z:number,mat:THREE.Material,c?:number,ry=0)=>batch.add(P.box(sx,sy,sz),mat,P.M(x,y,z,ry),c);
 function warehouse(x:number,z:number){
   const w=34,d=16,h=7.5;
   // walls with two door openings (front z+)
-  B(w,h,0.3,x,h/2,z-d/2,mats.metal,0xb8bcc0); col.addBox(x,0,z-d/2,w,h,0.3,'wall');
-  for(const s of[-1,1]){B(0.3,h,d,x+s*w/2,h/2,z,mats.metal,0xaab0b6);col.addBox(x+s*w/2,0,z,0.3,h,d,'wall');}
+  B(w,h,0.3,x,h/2,z-d/2,mats.cladding,0xc4c8cc); col.addBox(x,0,z-d/2,w,h,0.3,'wall');
+  for(const s of[-1,1]){B(0.3,h,d,x+s*w/2,h/2,z,mats.cladding,0xb8bec4);col.addBox(x+s*w/2,0,z,0.3,h,d,'wall');}
   // front segments leaving 2 doors 5m wide
   const segs:[number,number][]=[[-17,-10],[-5,5],[10,17]];
-  for(const[a,b]of segs){B(b-a,h,0.3,x+(a+b)/2,h/2,z+d/2,mats.metal,0xc2c7cc);col.addBox(x+(a+b)/2,0,z+d/2,b-a,h,0.3,'wall');}
-  for(const dx of[-7.5,7.5]) B(5,h-4.2,0.3,x+dx,4.2+(h-4.2)/2,z+d/2,mats.metal,0x9aa2a8);
+  for(const[a,b]of segs){B(b-a,h,0.3,x+(a+b)/2,h/2,z+d/2,mats.cladding,0xccd0d4);col.addBox(x+(a+b)/2,0,z+d/2,b-a,h,0.3,'wall');}
+  for(const dx of[-7.5,7.5]) B(5,h-4.2,0.3,x+dx,4.2+(h-4.2)/2,z+d/2,mats.cladding,0xa8b0b6);
   // pitched roof + skylights
-  for(const s of[-1,1]){const roof=new THREE.Mesh(new THREE.BoxGeometry(w+1,0.18,9.4),mats.metal);roof.position.set(x,h+1.35,z+s*4.1);roof.rotation.x=s*0.32;roof.castShadow=roof.receiveShadow=true;scene.add(roof);}
+  for(const s of[-1,1])batch.add(P.box(w+1,0.18,9.4),mats.cladding,P.M(x,h+1.35,z+s*4.1,0,s*0.32),0x9ea6ac);
   for(let i=-2;i<=2;i++)B(3.4,0.1,2.2,x+i*6,h+2.15,z,mats.skylight);
   // interior racking + crates
   for(let i=0;i<5;i++){const rx=x-12+i*6;for(const s of[-1,1])B(0.15,4.4,0.15,rx+s*2.2,2.2,z-3,mats.paint,0xd06a1e);
@@ -60,7 +74,7 @@ function crane(x:number,z:number){
   B(24,1.4,1.1,x,15.4,z-2.2,mats.paint,0xe8b400);B(24,1.4,1.1,x,15.4,z+2.2,mats.paint,0xd9a800);
   B(1.2,1,5.6,x-3,14.4,z,mats.paint,0x333333);
   batch.add(P.cyl(0.03,0.03,7,6),mats.metal,P.M(x-3,10.5,z),0x222222);
-  B(6.2,0.5,2.5,x-3,6.8,z,mats.paint,0x444444);
+  B(6.2,0.5,2.5,x-3,6.8,z,mats.plate,0x8a8f94);
   B(2.2,2.4,2.2,x+9,13.6,z,mats.glass);
 }
 function house(x:number,z:number,ry:number,wall:number,roofC:number){
@@ -80,23 +94,23 @@ function house(x:number,z:number,ry:number,wall:number,roofC:number){
 function tree(x:number,z:number,s=1){
   batch.add(P.cyl(0.16*s,0.26*s,2.6*s,10),mats.wood,P.M(x,1.3*s,z),0x6a4a2e);
   const greens=[0x3f7a2e,0x4c8a34,0x5a9a3a];
-  for(let i=0;i<5;i++){const a=i*1.26;batch.add(new THREE.IcosahedronGeometry((1.5-i*0.16)*s,2),mats.paint,P.M(x+Math.cos(a)*0.7*s,(3.4+i*0.55)*s,z+Math.sin(a)*0.7*s),greens[i%3]);}
+  for(let i=0;i<5;i++){const a=i*1.26;batch.add(new THREE.IcosahedronGeometry((1.5-i*0.16)*s,2),mats.foliage,P.M(x+Math.cos(a)*0.7*s,(3.4+i*0.55)*s,z+Math.sin(a)*0.7*s),greens[i%3]);}
   col.addCyl(x,z,0.3*s,0,3,'tree');
 }
 const destructibles:{mesh:THREE.Mesh;hp:number;pos:THREE.Vector3;barrel?:boolean;box?:any}[]=[];
 function dynCrate(x:number,z:number,barrel=false){
-  const m=barrel?new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.34,0.92,24),new THREE.MeshStandardMaterial({color:0xc23a22,roughness:.5,metalness:.4}))
-    :new THREE.Mesh(new THREE.BoxGeometry(1.15,1.15,1.15),new THREE.MeshStandardMaterial({color:0xb98a52,roughness:.85}));
+  const mat=(barrel?mats.paint:mats.wood).clone();mat.vertexColors=false;mat.color.set(barrel?0xc23a22:0xd8b88a).multiplyScalar(1.6);
+  const m=new THREE.Mesh((barrel?P.cyl(0.34,0.34,0.92,24):P.box(1.15,1.15,1.15)).clone(),mat);
   m.position.set(x,barrel?0.46:0.58,z);m.castShadow=m.receiveShadow=true;scene.add(m);
   const bx=col.addBox(x,0,z,barrel?0.7:1.15,barrel?0.92:1.15,barrel?0.7:1.15,'destructible');
   destructibles.push({mesh:m,hp:barrel?25:45,pos:m.position.clone(),barrel,box:bx});
 }
 if(MAP==='industrial'){
   // asphalt lane + markings
-  const lane=new THREE.Mesh(new THREE.PlaneGeometry(96,11),mats.asphalt);lane.rotation.x=-Math.PI/2;lane.position.y=0.02;lane.receiveShadow=true;scene.add(lane);
+  const lane=new THREE.Mesh(metrePlane(96,11),mats.asphalt);lane.rotation.x=-Math.PI/2;lane.position.y=0.02;lane.receiveShadow=true;scene.add(lane);
   for(let x=-44;x<=44;x+=4)B(2.2,0.02,0.22,x,0.04,0,mats.marking,0xf2d13c);
   warehouse(-8,-22);
-  P.tank(kit,30,-20,3.4,6.5,0xd8dde2,'TANK 1' as any,2.4); P.tank(kit,39,-19,2.7,5.5,0xc8d2da,'TANK 2' as any,2.8);
+  P.tank(kit,30,-20,3.4,6.5,0xd8dde2,'T-101',2.4); P.tank(kit,39,-19,2.7,5.5,0xc8d2da,'T-102',2.8);
   crane(18,16);
   const cols=[0x1f6fb2,0xc23a22,0x2e8a4a,0xe07a1e,0x7a3a8a,0x2a8a9a];
   P.containerStack(kit,-30,8,0,40,2,[cols[0],cols[1]],0);
@@ -109,11 +123,8 @@ if(MAP==='industrial'){
   for(const[x,z,r]of[[-14,2,0],[8,14,1.57],[22,10,0],[-24,-16,1.57],[0,-12,0]]as const)P.jersey(kit,x,z,r);
   for(let i=0;i<10;i++){P.bollard(kit,-40+i*9,6.2);P.cone(kit,-38+i*8.4,-6.4);}
   for(const[x,z]of[[-38,-26],[38,-26],[-38,26],[38,26],[0,28]]as const)P.lightPole(kit,x,z,0);
-  // perimeter wall + skyline
-  for(const s of[-1,1]){B(96,3.2,0.4,0,1.6,s*34,mats.concrete,0xb0aca2);B(0.4,3.2,68,s*46,1.6,0,mats.concrete,0xb0aca2);}
-  // skyline: grounded (y=h/2), each tower faces the yard centre so the ring doesn't read as skewed
-  for(let i=0;i<26;i++){const a=i/26*Math.PI*2,r=105+((i*37)%40),h=18+((i*53)%38),w=10+((i*29)%8),x=Math.cos(a)*r,z=Math.sin(a)*r,ry=-a;
-    B(w,h,w,x,h/2,z,mats.far,0x8fa8bc,ry);if(i%3===0)B(w*0.45,4,w*0.45,x,h+2,z,mats.far,0x8299ad,ry);}
+  // perimeter precast wall
+  for(const s of[-1,1]){B(96,3.2,0.4,0,1.6,s*34,mats.wallPanel,0xd8d4cc);B(0.4,3.2,68,s*46,1.6,0,mats.wallPanel,0xd8d4cc);}
   // pipe rack: tanks → warehouse (x 9..28, z -27), T-supports every 4.75m
   for(let x=9.5;x<=28.5;x+=4.75){B(0.25,3.4,0.25,x,1.7,-27,mats.paint,0x6a7078);B(0.2,0.2,1.6,x,3.4,-27,mats.paint,0x6a7078);col.addBox(x,0,-27,0.25,3.4,0.25,'rack');}
   for(const[dz,r,c]of[[-0.45,0.18,0x9aa3ab],[0,0.13,0xc7a23a],[0.45,0.18,0x8a929a]]as const)batch.add(P.cyl(r,r,19.5,14),mats.metal,P.M(19,3.5+r,-27+dz,0,0,Math.PI/2),c);
@@ -124,13 +135,13 @@ if(MAP==='industrial'){
   const drumCols=[0x2f5d8a,0x3f7a3a,0xb2412a,0x6b6f74,0xd9a21f];let di=0;
   for(const[cx,cz]of[[-20,-31.6],[16,-30.5],[43,-10],[-43,14],[12,30.5],[-21,-11]]as const){
     for(const[ox,oz]of[[0,0],[0.66,0.1],[0.3,0.62],[-0.4,0.5]]){const x=cx+ox,z=cz+oz,c=drumCols[(di++)%drumCols.length];
-      batch.add(P.cyl(0.29,0.29,0.88,20),mats.paint,P.M(x,0.44,z),c);
+      batch.add(P.cyl(0.29,0.29,0.88,20),mats.rust,P.M(x,0.44,z),c);
       for(const y of[0.29,0.59])batch.add(P.cyl(0.3,0.3,0.035,20),mats.metal,P.M(x,y,z),0x555a5e);}
     col.addCyl(cx+0.15,cz+0.3,0.75,0,0.9,'drums');}
   for(const[x,z,ry]of[[-17,-31.4,0],[18.4,-30.6,0.4],[41,-12.5,1.2]]as const){const pm=P.M(x,0,z,ry);P.pallet(kit,pm);P.pallet(kit,P.mul(pm,P.M(0,0.145,0)));col.addBox(x,0,z,1.25,0.3,1.25,'pallet');}
   dynCrate(-12,-8);dynCrate(6,4,true);dynCrate(20,-14,true);dynCrate(-34,18);dynCrate(28,22);
 }else{
-  const road=new THREE.Mesh(new THREE.PlaneGeometry(96,9),mats.asphalt);road.rotation.x=-Math.PI/2;road.position.y=0.02;road.receiveShadow=true;scene.add(road);
+  const road=new THREE.Mesh(metrePlane(96,9),mats.asphalt);road.rotation.x=-Math.PI/2;road.position.y=0.02;road.receiveShadow=true;scene.add(road);
   for(let x=-44;x<=44;x+=4)B(2.2,0.02,0.2,x,0.04,0,mats.marking,0xffffff);
   // sidewalks
   for(const s of[-1,1])B(96,0.12,2.4,0,0.06,s*5.7,mats.concrete,0xcac4b8);
@@ -151,7 +162,7 @@ if(MAP==='industrial'){
   const gr=mulberry32(77),tuftC=[0x4f8a34,0x5f9a3c,0x6fa84a,0x3f7a2e];
   for(let n=0;n<520;n++){const x=-45+gr()*90,z=(gr()<.5?-1:1)*(7.4+gr()*26);
     if(col.blocked(x,z,0.15))continue;const c=tuftC[n%4];
-    for(let k=0;k<3;k++){const a=gr()*6.28,h=0.18+gr()*0.2;batch.add(P.cyl(0,0.035,h,4),mats.paint,P.M(x+Math.cos(a)*0.07,h/2,z+Math.sin(a)*0.07,a,(gr()-.5)*0.5,(gr()-.5)*0.5),c);}}
+    for(let k=0;k<3;k++){const a=gr()*6.28,h=0.18+gr()*0.2;batch.add(P.cyl(0,0.035,h,4),mats.foliage,P.M(x+Math.cos(a)*0.07,h/2,z+Math.sin(a)*0.07,a,(gr()-.5)*0.5,(gr()-.5)*0.5),c);}}
   // kerbside mailboxes
   for(const[x,s]of[[-32,-1],[-12,-1],[10,-1],[32,-1],[-26,1],[-4,1],[18,1],[38,1]]as const){
     B(0.08,1.05,0.08,x+2.2,0.53,s*7.3,mats.wood,0x5a4632);B(0.24,0.26,0.46,x+2.2,1.15,s*7.3,mats.paint,0x2e4a6e);}
@@ -459,8 +470,11 @@ addEventListener('touchend',e=>{for(const t of e.changedTouches){if(t.identifier
 buildViewmodel();
 $('load').textContent='ready — '+triCount.toLocaleString()+' map tris · '+MAP;
 // QA hooks
-(window as any).__qa={start:()=>{me.name='QA';begin();},shoot,state:()=>({mode,hp:me.hp,ammo,bots:bots.length,map:MAP,tris:triCount,pos:me.pos.toArray()})};
+(window as any).__qa={start:()=>{me.name='QA';begin();},shoot,
+  view:(x:number,z:number,yaw:number,p=0)=>{me.pos.set(x,0,z);me.yaw=yaw;pitch=p;bots.forEach(b=>b.pos.set(0,-50,0));},
+  sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,bots:bots.length,map:MAP,tris:triCount,pos:me.pos.toArray()})};
 if(params.get('qa')){me.name='QA';begin();if(MAP==='suburb'){me.pos.set(-42,0,2.6);me.yaw=-1.4;}else me.yaw=-0.7;pitch=-0.04;}
+const _origin=new THREE.Vector3();
 let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
 function loop(now:number){
   requestAnimationFrame(loop);const dt=Math.min(0.05,(now-last)/1000);last=now;
@@ -505,7 +519,7 @@ function loop(now:number){
   }
   for(let i=tracers.length-1;i>=0;i--){tracers[i].life-=dt;(tracers[i].l.material as THREE.Material).opacity=Math.max(0,tracers[i].life*12);
     if(tracers[i].life<=0){scene.remove(tracers[i].l);tracers.splice(i,1);}}
-  sun.position.set(me.pos.x+55,62,me.pos.z+35);sun.target.position.copy(me.pos);
+  const fc=mode==='menu'?_origin:me.pos;sun.position.copy(fc).add(sunOff);sun.target.position.copy(fc);
   gfx.render();
 }
 requestAnimationFrame(loop);

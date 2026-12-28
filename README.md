@@ -9,6 +9,11 @@ Daylight industrial **Dockyard** + suburb **Larkspur Lane** (sniper street), Thr
 ![Larkspur](docs/shot-suburb.png)
 ![Blender objects](docs/blender-v2-objects.png)
 
+## v3 (in progress)
+v3 replaces the procedural flat-colour look with **real CC0 assets**. Chunk 1 brings in photoscanned 1K/2K PBR texture sets (Poly Haven + ambientCG) and a Poly Haven HDRI sky that drives both the background and the image-based lighting. The sun direction is measured from the HDRI. Plan: [`docs/V3_PLAN.md`](docs/V3_PLAN.md). Licences: [`CREDITS.md`](CREDITS.md).
+
+![v3 chunk 1 — truck lane](docs/v3-c1-lane.png)
+
 ## Features
 - Multiplayer: HOST ROOM code, friends JOIN same code (PeerJS/WebRTC host-relay, state/shoot/hit/death/bot sync @~16Hz) + 5 bots solo
 - Bots: grid A* pathfinding, line-of-sight, strafe/engage, wall-occluded shots

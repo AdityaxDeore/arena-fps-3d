@@ -155,23 +155,23 @@ export function crate(k: Kit, x: number, z: number, sx: number, sy: number, sz: 
   const tint = shade(0xffffff, range(k.rng, 0.78, 1.0)), fr = shade(tint, 0.82);
   const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.Color) => k.b.add(g, w, mul(P, l), c);
   const t = 0.075;
-  add(box01(sx - 0.04, sy - 0.04, sz - 0.04), M(0, sy / 2, 0), tint);
+  add(box(sx - 0.04, sy - 0.04, sz - 0.04), M(0, sy / 2, 0), tint);
   for (const a of [-1, 1]) for (const c of [-1, 1]) {
-    add(box01(t, sy, t), M(a * (sx / 2 - t / 2), sy / 2, c * (sz / 2 - t / 2)), fr);
-    add(box01(sx - 2 * t, t, t), M(0, c > 0 ? sy - t / 2 : t / 2, a * (sz / 2 - t / 2)), fr);
-    add(box01(t, t, sz - 2 * t), M(a * (sx / 2 - t / 2), c > 0 ? sy - t / 2 : t / 2, 0), fr);
+    add(box(t, sy, t), M(a * (sx / 2 - t / 2), sy / 2, c * (sz / 2 - t / 2)), fr);
+    add(box(sx - 2 * t, t, t), M(0, c > 0 ? sy - t / 2 : t / 2, a * (sz / 2 - t / 2)), fr);
+    add(box(t, t, sz - 2 * t), M(a * (sx / 2 - t / 2), c > 0 ? sy - t / 2 : t / 2, 0), fr);
   }
   const diag = Math.atan2(sy - 2 * t, sx - 2 * t), dl = Math.hypot(sx - 2 * t, sy - 2 * t);
-  for (const c of [-1, 1]) add(box01(dl, 0.08, 0.025), M(0, sy / 2, c * (sz / 2 - 0.008), 0, 0, c * diag), fr);
+  for (const c of [-1, 1]) add(box(dl, 0.08, 0.025), M(0, sy / 2, c * (sz / 2 - 0.008), 0, 0, c * diag), fr);
   footprint(k, x, z, sx, sz, y0, sy, yaw, 'crate');
 }
 /** EUR pallet 1.2 × 0.144 × 0.8 (visual only — below step height) */
 export function pallet(k: Kit, P: THREE.Matrix4) {
   const w = k.m.wood, c = shade(0xffffff, range(k.rng, 0.62, 0.8));
-  for (let i = 0; i < 5; i++) k.b.add(box01(1.2, 0.022, 0.1), w, mul(P, M(0, 0.133, -0.35 + i * 0.175)), c);
-  for (const bx of [-0.55, 0, 0.55]) for (const bz of [-0.35, 0, 0.35]) k.b.add(box01(0.1, 0.078, 0.1), w, mul(P, M(bx, 0.083, bz)), c);
-  for (const bx of [-0.55, 0, 0.55]) k.b.add(box01(0.1, 0.022, 0.8), w, mul(P, M(bx, 0.033, 0)), c);
-  for (const bz of [-0.35, 0, 0.35]) k.b.add(box01(1.2, 0.022, 0.1), w, mul(P, M(0, 0.011, bz)), c);
+  for (let i = 0; i < 5; i++) k.b.add(box(1.2, 0.022, 0.1), w, mul(P, M(0, 0.133, -0.35 + i * 0.175)), c);
+  for (const bx of [-0.55, 0, 0.55]) for (const bz of [-0.35, 0, 0.35]) k.b.add(box(0.1, 0.078, 0.1), w, mul(P, M(bx, 0.083, bz)), c);
+  for (const bx of [-0.55, 0, 0.55]) k.b.add(box(0.1, 0.022, 0.8), w, mul(P, M(bx, 0.033, 0)), c);
+  for (const bz of [-0.35, 0, 0.35]) k.b.add(box(1.2, 0.022, 0.1), w, mul(P, M(0, 0.011, bz)), c);
 }
 
 // ---------------------------------------------------------------- barriers, bollards, cones, poles
@@ -232,7 +232,7 @@ export function ladder(k: Kit, P: THREE.Matrix4, top: number, cageFrom = 2.4) {
 }
 export function tank(k: Kit, x: number, z: number, r: number, h: number, color: number, label: Label, ladderAngle: number) {
   const P = M(x, 0, z), base = new THREE.Color(color), steel = 0x8d8f91;
-  const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.ColorRepresentation, mat = k.m.paint) => k.b.add(g, mat, mul(P, l), c);
+  const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.ColorRepresentation, mat: THREE.Material = k.m.paint) => k.b.add(g, mat, mul(P, l), c);
   add(cyl(r + 0.4, r + 0.5, 0.3, 40), M(0, 0.15, 0), 0xb0aca4, k.m.concrete);
   add(cyl(r, r, h, 56, true), M(0, 0.3 + h / 2, 0), base);
   for (let y = 1.6; y < h; y += 1.8) add(cyl(r + 0.045, r + 0.045, 0.07, 56), M(0, 0.3 + y, 0), shade(color, 0.86));

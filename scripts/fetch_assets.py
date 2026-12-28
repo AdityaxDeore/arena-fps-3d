@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Fetch CC0 textures + HDRI (Poly Haven + ambientCG APIs), resize/compress into public/assets/.
+
+Run with: python3 -I scripts/fetch_assets.py
+Raw downloads go to /tmp/v3dl/raw/<asset>/ (untrusted data, never executed). Outputs:
+  public/assets/tex/<key>_diff.webp | _nor.jpg | _arm.jpg   (ARM: R=AO, G=roughness, B=metalness)
+  public/assets/hdri/<id>_2k.hdr
+  src/world/asset_manifest.json (tile sizes in metres, imported by src/world/assets.ts)
+  /tmp/v3dl/credits_rows.md     (table rows for CREDITS.md)
+"""
+import io, json, os, sys, urllib.request, zipfile
+from PIL import Image, ImageOps, ImageStat
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RAW = '/tmp/v3dl/raw'
+OUT_TEX = os.path.join(ROOT, 'public/assets/tex')
+OUT_HDR = os.path.join(ROOT, 'public/assets/hdri')
+UA = {'User-Agent': 'arena-fps-asset-fetch/1.0'}
+
+# key, source, asset id, diffuse/normal res, ARM res, tintable (greyscale diffuse), use
+TEX = [
+    ('ground', 'ph', 'concrete_floor_worn_001', 2048, 1024, False, 'yard concrete slabs'),
+    ('asphalt', 'ph', 'asphalt_02', 2048, 1024, False, 'truck lane'),
+    ('paint', 'ph', 'green_metal_rust', 1024, 1024, True, 'painted steel: containers, tanks, crane, pipes'),
+    ('rust', 'ph', 'rusty_metal_02', 1024, 1024, False, 'rusted oil drums'),
+    ('cladding', 'ph', 'corrugated_iron_02', 1024, 1024, False, 'warehouse cladding + roof'),
+    ('plate', 'ph', 'metal_plate', 1024, 1024, False, 'diamond-plate decks / walkways'),
+    ('wallPanel', 'ph', 'concrete_wall_004', 1024, 1024, False, 'perimeter precast wall'),
+    ('concrete', 'ph', 'brushed_concrete', 1024, 1024, True, 'jersey barriers, bund walls, plinths'),
+    ('wood', 'ph', 'plywood', 1024, 1024, False, 'crates, pallets'),
+    ('metal', 'acg', 'Metal032', 1024, 1024, True, 'galvanised poles, rails, ladders'),
+]
+HDRI = [('sky', 'kloofendal_48d_partly_cloudy_puresky', '2k')]
+
+
+def get(url, dest):
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=180) as r, open(dest + '.part', 'wb') as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            f.write(b)
+    os.replace(dest + '.part', dest)
+    return dest
+
+
+def jget(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+        return json.load(r)
+
+
+def tint_ready(im):
+    """greyscale, mean luminance → 0.78 so vertex colours read as the paint colour"""
+    g = ImageOps.grayscale(im)
+    m = ImageStat.Stat(g).mean[0] / 255
+    k = 0.78 / max(m, 0.05)
+    g = g.point(lambda v: min(255, int(v * k)))
+    return Image.merge('RGB', (g, g, g))
+
+
+def save(im, path, res, kind):
+    im = im.convert('RGB')
+    if im.size != (res, res):
+        im = im.resize((res, res), Image.LANCZOS)
+    if kind == 'diff':
+        im.save(path, 'WEBP', quality=82 if res <= 1024 else 76, method=6)
+    else:  # 2K normals are mostly high-frequency noise: q84 keeps them under ~2 MB
+        im.save(path, 'JPEG', quality=90 if res <= 1024 else 84, subsampling=0, optimize=True)
+
+
+def polyhaven(key, aid, res, arm_res, tint):
+    files = jget(f'https://api.polyhaven.com/files/{aid}')
+    info = jget(f'https://api.polyhaven.com/info/{aid}')
+    src = '2k' if max(res, arm_res) > 1024 else '1k'
+    d = os.path.join(RAW, aid)
+    urls = {k: files[m][src]['jpg']['url'] for k, m in (('diff', 'Diffuse'), ('nor', 'nor_gl'), ('arm', 'arm'))}
+    raw = {k: Image.open(get(u, os.path.join(d, os.path.basename(u)))) for k, u in urls.items()}
+    diff = tint_ready(raw['diff']) if tint else raw['diff']
+    save(diff, os.path.join(OUT_TEX, f'{key}_diff.webp'), res, 'diff')
+    save(raw['nor'], os.path.join(OUT_TEX, f'{key}_nor.jpg'), res, 'nor')
+    save(raw['arm'], os.path.join(OUT_TEX, f'{key}_arm.jpg'), arm_res, 'arm')
+    tile = round(info['dimensions'][0] / 1000, 3)
+    authors = ', '.join(info.get('authors', {}).keys())
+    return tile, f'https://polyhaven.com/a/{aid}', authors
+
+
+def ambientcg(key, aid, res, arm_res, tint):
+    src = '2K' if max(res, arm_res) > 1024 else '1K'
+    d = os.path.join(RAW, aid)
+    z = get(f'https://ambientcg.com/get?file={aid}_{src}-JPG.zip', os.path.join(d, f'{aid}_{src}-JPG.zip'))
+    with zipfile.ZipFile(z) as zf:
+        names = {os.path.basename(n): n for n in zf.namelist() if n.lower().endswith('.jpg') and '..' not in n}
+        def pick(suffix):
+            n = next((v for k, v in names.items() if k.endswith(f'_{suffix}.jpg')), None)
+            return Image.open(io.BytesIO(zf.read(n))) if n else None
+        col, nor, rough, met, ao = pick('Color'), pick('NormalGL'), pick('Roughness'), pick('Metalness'), pick('AmbientOcclusion')
+    size = col.size
+    L = lambda im, fill: (ImageOps.grayscale(im).resize(size) if im else Image.new('L', size, fill))
+    arm = Image.merge('RGB', (L(ao, 255), L(rough, 128), L(met, 255)))
+    save(tint_ready(col) if tint else col, os.path.join(OUT_TEX, f'{key}_diff.webp'), res, 'diff')
+    save(nor, os.path.join(OUT_TEX, f'{key}_nor.jpg'), res, 'nor')
+    save(arm, os.path.join(OUT_TEX, f'{key}_arm.jpg'), arm_res, 'arm')
+    return 1.0, f'https://ambientcg.com/view?id={aid}', 'ambientCG (Lennart Demes)'
+
+
+def main():
+    os.makedirs(OUT_TEX, exist_ok=True)
+    os.makedirs(OUT_HDR, exist_ok=True)
+    manifest, rows = {'tex': {}, 'hdri': {}}, []
+    for key, srcname, aid, res, arm_res, tint, use in TEX:
+        fn = polyhaven if srcname == 'ph' else ambientcg
+        tile, url, authors = fn(key, aid, res, arm_res, tint)
+        manifest['tex'][key] = {'id': aid, 'tile': tile, 'res': res}
+        src = 'Poly Haven' if srcname == 'ph' else 'ambientCG'
+        lic = 'https://polyhaven.com/license' if srcname == 'ph' else 'https://docs.ambientcg.com/license/'
+        rows.append(f'| `{key}_diff/nor/arm` | {aid} | {src} | {authors} | [CC0 1.0]({lic}) | {url} | {use}{" (diffuse greyscaled for tinting)" if tint else ""} |')
+        print('tex', key, aid, tile, 'm', file=sys.stderr)
+    for key, aid, res in HDRI:
+        files = jget(f'https://api.polyhaven.com/files/{aid}')
+        info = jget(f'https://api.polyhaven.com/info/{aid}')
+        u = files['hdri'][res]['hdr']['url']
+        name = f'{aid}_{res}.hdr'
+        raw = get(u, os.path.join(RAW, aid, name))
+        with open(raw, 'rb') as f, open(os.path.join(OUT_HDR, name), 'wb') as o:
+            o.write(f.read())
+        manifest['hdri'][key] = {'id': aid, 'file': f'assets/hdri/{name}'}
+        authors = ', '.join(info.get('authors', {}).keys())
+        rows.append(f'| `hdri/{name}` | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | https://polyhaven.com/a/{aid} | sky background + image-based lighting |')
+        print('hdri', aid, file=sys.stderr)
+    with open(os.path.join(ROOT, 'src/world/asset_manifest.json'), 'w') as f:
+        json.dump(manifest, f, indent=1)
+    with open('/tmp/v3dl/credits_rows.md', 'w') as f:
+        f.write('\n'.join(rows) + '\n')
+
+
+if __name__ == '__main__':
+    main()
