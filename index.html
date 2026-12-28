@@ -26,11 +26,11 @@ button.alt{background:#26324a}.small{font-size:13px;opacity:.75}
 <div id="hud"><div id="cross">+</div><div id="hit">HIT</div><div id="board"></div><div id="feed"></div>
 <div id="weapon"></div><div id="stats">❤ 100 &nbsp; K 0 / D 0</div><div id="ammo">30</div><canvas id="map" width="120" height="120"></canvas></div>
 <div id="touch"><button class="tbtn" id="joy">MOVE</button><button class="tbtn" id="fire">FIRE</button><button class="tbtn" id="jump">JUMP</button><button class="tbtn" id="rld">RLD</button><button class="tbtn" id="ads">ADS</button></div>
-<div id="menu"><div class="card"><h1>STRIKE PROTOCOL <span>NEON SIEGE</span></h1>
-<p>Daylight industrial Dockyard + suburb Larkspur. Host a room code, friends join same code — real WebRTC. Solo? 5 bots pathfind and fight you.</p>
+<div id="menu"><div class="card"><h1>STRIKE PROTOCOL</h1>
+<p>Daylight industrial Dockyard + suburb Larkspur. Host a room code, friends join same code — real WebRTC. Team deathmatch: you + 2 bots (blue) vs 3 bots (red), first team to 30 kills. Bots pathfind and fight.</p>
 <input id="name" value="ADITYA" maxlength="12"/><input id="room" value="ARENA1" maxlength="10"/>
-<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="weaponsel"><option value="0">PX-9 MACHINE PISTOL</option><option value="1">LONGSHOT SNIPER</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="ultra">ULTRA</option><option value="high">HIGH</option><option value="smooth">SMOOTH</option></select><br/>
+<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="weaponsel"><option value="0">1 · M4 CARBINE</option><option value="1">2 · AWM SNIPER</option><option value="2">3 · P90 SMG</option><option value="3">4 · M249 LMG</option><option value="4">5 · FLAMETHROWER</option><option value="5">6 · PX-9 PISTOL</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="ultra">ULTRA</option><option value="high">HIGH</option><option value="smooth">SMOOTH</option></select><br/>
 <button id="host">HOST ROOM</button><button id="join" class="alt">JOIN ROOM</button><button id="solo" class="alt">SOLO vs BOTS</button>
-<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · 1/2 weapons<br/> <span id="load">0%</span></p>
+<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · 1–6 weapons · Tab scoreboard<br/> <span id="load">0%</span></p>
 <p class="small" id="status"></p></div></div>
 <script type="module" src="/src/main.ts"></script></body></html>

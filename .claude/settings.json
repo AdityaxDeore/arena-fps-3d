@@ -1,0 +1,1 @@
+{"permissions":{"allow":["Bash(npm *)","Bash(npx *)","Bash(node *)","Bash(python3 *)","Bash(blender *)","Bash(git *)","Bash(gh *)","Bash(curl *)","Bash(wget *)","Bash(ls *)","Bash(cat *)","Bash(mkdir *)","Bash(cp *)","Bash(mv *)","Bash(unzip *)","Bash(tar *)","Read","Edit","Write","WebFetch","WebSearch"],"deny":[]}}

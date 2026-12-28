@@ -1,0 +1,55 @@
+{
+ "sniper": {
+  "id": "bolt_action_rifle_7_62",
+  "min": [
+   -0.635,
+   -0.109,
+   -0.026
+  ],
+  "max": [
+   0.596,
+   0.096,
+   0.04
+  ],
+  "tris": 9018
+ },
+ "pistol": {
+  "id": "service_pistol",
+  "min": [
+   -0.048,
+   -0.051,
+   -0.016
+  ],
+  "max": [
+   0.174,
+   0.079,
+   0.016
+  ],
+  "tris": 6000
+ },
+ "soldier": {
+  "id": "quaternius_swat",
+  "min": [
+   -83.773,
+   -8.376,
+   -185.245
+  ],
+  "max": [
+   83.773,
+   27.799,
+   0.14
+  ],
+  "tris": 7752,
+  "clips": [
+   "Death",
+   "HitRecieve",
+   "Idle_Gun",
+   "Idle_Gun_Shoot",
+   "Run_Back",
+   "Run_Left",
+   "Run_Right",
+   "Run_Shoot",
+   "Walk"
+  ]
+ }
+}

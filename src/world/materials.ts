@@ -2,14 +2,15 @@
 // Few materials → few merged meshes → low draw calls. Vertex colours tint the greyscaled "tintable" sets.
 import * as THREE from 'three';
 import * as T from './textures';
-import type { PBRSet, TexKey } from './assets';
+import type { PBRSet, TexKey, Decals } from './assets';
+import * as W from './weather';
 
 export type Mats = ReturnType<typeof makeMats>;
 
 /** tintable diffuses are normalised to ~0.6 linear mean; this gain makes a vertex colour read as the paint colour */
 const TINT_GAIN = 1.6;
 
-export function makeMats(tex: Record<TexKey, PBRSet>) {
+export function makeMats(tex: Record<TexKey, PBRSet>, dec: Decals) {
   const wear = T.paintWear(), hatchTex = T.hatch(), atlas = T.stencilAtlas(), stains = T.stainAtlas();
   const std = (name: string, p: THREE.MeshStandardMaterialParameters) => Object.assign(new THREE.MeshStandardMaterial(p), { name });
   const decal = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
@@ -24,8 +25,19 @@ export function makeMats(tex: Record<TexKey, PBRSet>) {
     };
   };
   return {
-    ground: std('ground', pbr('ground')),
-    asphalt: std('asphalt', { ...pbr('asphalt'), ...decal, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    ground: W.ground(std('ground', pbr('ground')), 0),
+    asphalt: W.ground(std('asphalt', { ...pbr('asphalt'), ...decal, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 1),
+    /** container shells: painted steel + rust streaks / rail rust / base grime / roof dust (weather.ts) */
+    container: W.container(std('container', pbr('paint', { tint: true })), tex.rust, dec),
+    /** ambientCG AsphaltDamage001: broken patches + cracks, blended over slabs and asphalt */
+    crack: std('crack', { map: dec.crack, normalMap: dec.crackN, normalScale: new THREE.Vector2(1.2, 1.2), transparent: true, depthWrite: false, roughness: 0.92, metalness: 0, ...decal, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
+    /** ambientCG ManholeCover011: cast-iron drain grates, flush with the slab */
+    drain: std('drain', { map: dec.drain, normalMap: dec.drainN, alphaTest: 0.5, roughness: 0.62, metalness: 0.55, ...decal, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }),
+    /** distant scenery (cranes, ship, skyline): untextured painted steel, so nothing shimmers at 150–400 m */
+    far: std('far', { vertexColors: true, roughness: 0.62, metalness: 0.25 }),
+    /** lit window bands / glazing on far buildings and the ship bridge */
+    water: W.water(),
+    farGlass: std('farGlass', { color: 0x1c2630, roughness: 0.12, metalness: 0.8 }),
     /** painted steel: containers, tanks, crane, pipes (colour via vertex colours) */
     paint: std('paint', pbr('paint', { tint: true })),
     /** rusted steel: oil drums */

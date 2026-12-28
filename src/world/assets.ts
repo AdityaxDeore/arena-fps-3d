@@ -50,3 +50,19 @@ export function setAnisotropy(n: number) {
 }
 
 export const hdriUrl = (key: keyof typeof manifest.hdri) => import.meta.env.BASE_URL + manifest.hdri[key].file;
+
+/** CC0 ambientCG decals (scripts/fetch_decals.py): streak masks, asphalt damage, drain grate. 0…1 UVs, no tiling. */
+export type Decals = { leakA: THREE.Texture; leakB: THREE.Texture; leakC: THREE.Texture; crack: THREE.Texture; crackN: THREE.Texture; drain: THREE.Texture; drainN: THREE.Texture };
+export async function loadDecals(): Promise<Decals> {
+  const loader = new THREE.TextureLoader();
+  const one = (f: string, srgb: boolean, wrap = false) => loader.loadAsync(BASE + 'decal/' + f).then(t => {
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    if (wrap) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = aniso; all.push(t);
+    return t;
+  });
+  const [leakA, leakB, leakC, crack, crackN, drain, drainN] = await Promise.all([
+    one('leakA_m.jpg', false, true), one('leakB_m.jpg', false, true), one('leakC_m.jpg', false, true),
+    one('crack_c.webp', true), one('crack_n.jpg', false), one('drain_c.webp', true), one('drain_n.jpg', false)]);
+  return { leakA, leakB, leakC, crack, crackN, drain, drainN };
+}

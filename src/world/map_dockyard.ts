@@ -8,6 +8,7 @@ import * as P from './props';
 import { Props, ModelKey, modelSize } from './models';
 import { stainUV } from './textures';
 import { range } from '../core/rng';
+import { buildBackdrop } from './backdrop';
 
 export type Shape = { x: number; z: number; sx: number; sz: number; c: string };
 export type DockyardOut = { shapes: Shape[]; dyn: [number, number, boolean][]; spawns: [number, number][] };
@@ -350,29 +351,6 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     batch.add(P.box(0.4, 0.6, 0.25), mats.metal, P.mul(m, P.M(0, 1.6, -0.2)), 0x6c6f72); // control box
     col.addCyl(x, z, 0.4, 0, 10, 'pole');
   }
-  /** low-detail silhouettes beyond the perimeter: sheds, stacked boxes, quay cranes */
-  function skyline() {
-    const r = rng, cols = [0x1f6fb2, 0xc23a22, 0x2e8a4a, 0xe07a1e, 0x6b6f74, 0x2a8a9a, 0xb8b0a0];
-    for (const [x, z, w, d, h] of [[-34, -78, 40, 18, 12], [26, -84, 32, 22, 15], [-96, 10, 20, 44, 11], [94, -18, 22, 36, 13], [70, 72, 30, 20, 10]] as const) {
-      B(w, h, d, x, h / 2, z, mats.cladding, 0xa8b0b6);
-      for (const s of [-1, 1]) batch.add(P.box(w + 0.6, 0.2, d / 2 + 0.6), mats.cladding, P.M(x, h + d * 0.08, z + s * d / 4, 0, s * 0.16), 0x8e969c);
-    }
-    // container blocks: 3–4 high rows, one box per container
-    for (const [x0, z0, rows, along] of [[-92, -52, 6, 'x'], [74, 26, 5, 'z'], [-84, 58, 6, 'x'], [80, -62, 4, 'z']] as const)
-      for (let i = 0; i < rows; i++) for (let j = 0; j < 3; j++) {
-        const lv = 2 + Math.floor(r() * 3);
-        for (let l = 0; l < lv; l++) {
-          const x = along === 'x' ? x0 + i * 12.6 : x0 + j * 2.6, z = along === 'x' ? z0 + j * 2.6 : z0 + i * 12.6;
-          B(along === 'x' ? 12.19 : 2.44, 2.59, along === 'x' ? 2.44 : 12.19, x, 1.3 + l * 2.6, z, mats.paint, cols[Math.floor(r() * cols.length)]);
-        }
-      }
-    // ship-to-shore cranes on the far quay
-    for (const x of [-40, -6, 28]) {
-      const z = -185, c = 0xb85a3e;
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(1.4, 34, 1.4, x + sx * 8, 17, z + sz * 7, mats.paint, c);
-      B(18, 2.4, 2.2, x, 34, z, mats.paint, c);
-      B(2.4, 2.2, 74, x, 46, z + 12, mats.paint, c);
-      batch.add(P.box(1.2, 1.2, 26), mats.paint, P.M(x, 52, z - 8, 0, -0.5), c);
-    }
-  }
+  /** everything beyond the perimeter wall: east quay, STS cranes, container ship, water, south city + hills (backdrop.ts) */
+  function skyline() { buildBackdrop(k, scene); }
 }

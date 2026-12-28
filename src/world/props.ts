@@ -92,9 +92,18 @@ const shade = (c: THREE.ColorRepresentation, f: number) => new THREE.Color(c).mu
 export const CW = 2.438, CH = 2.591;
 export const clen = (ft: 20 | 40) => (ft === 40 ? 12.192 : 6.058);
 
+/** in-service container paint: the map's saturated "brand" colours knocked back to sun-faded, grimy values
+ *  (≈ −45 % saturation, −18 % value; matches photo refs of working yards rather than new boxes) */
+export function faded(c: THREE.ColorRepresentation) {
+  const col = new THREE.Color(c), hsl = { h: 0, s: 0, l: 0 };
+  col.getHSL(hsl);
+  return col.setHSL(hsl.h, hsl.s * 0.55, hsl.l * 0.82);
+}
+
 function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand: number) {
-  const p = k.m.paint, base = new THREE.Color(color), frame = shade(color, 0.72), steel = 0x3a3836;
-  const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.ColorRepresentation) => k.b.add(g, p, mul(P, l), c);
+  const p = k.m.container, base = faded(color), frame = base.clone().multiplyScalar(0.72), steel = 0x3a3836;
+  const y0 = P.elements[13]; // base height: the weathering shader measures rails/grime/streaks from here
+  const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.ColorRepresentation) => k.b.add(g, p, mul(P, l), c, y0);
   const hw = CW / 2, hl = L / 2, post = 0.16, ph = CH - 0.35, py = 0.22;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     add(box(post, CH - 0.24, post), M(sx * (hl - post / 2), CH / 2, sz * (hw - post / 2)), frame);
@@ -132,9 +141,10 @@ function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand
   // livery + door code
   const brandLabel = ATLAS[brand % 4] as Label, code = ATLAS[4 + (brand % 4)] as Label;
   const lw = L > 7 ? 4.4 : 2.7, zo = hw - 0.015;
-  stencil(k, mul(P, M(0, 1.5, zo)), lw, brandLabel);
-  stencil(k, mul(P, M(0, 1.5, -zo, PI)), lw, brandLabel);
-  stencil(k, mul(P, M(hl - 0.028, CH - 0.42, -dw / 2, PI / 2)), 0.92, code);
+  const ink = 0xb9b5ac; // weathered off-white stencil paint
+  stencil(k, mul(P, M(0, 1.5, zo)), lw, brandLabel, ink);
+  stencil(k, mul(P, M(0, 1.5, -zo, PI)), lw, brandLabel, ink);
+  stencil(k, mul(P, M(hl - 0.028, CH - 0.42, -dw / 2, PI / 2)), 0.92, code, ink);
 }
 
 /** a stack of `levels` containers; yaw 0 = length along X. Returns the collider footprint. */

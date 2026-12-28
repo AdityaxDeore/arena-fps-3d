@@ -1,8 +1,8 @@
 // Pure multiplayer protocol (unit-testable). Transport = PeerJS/WebRTC.
 export type Msg =
   | { t: 'hello'; id: string; name: string }
-  | { t: 'state'; id: string; name: string; p: number[]; yaw: number; hp: number; k: number; d: number }
-  | { t: 'shoot'; id: string; o: number[]; dir: number[] }
+  | { t: 'state'; id: string; name: string; p: number[]; yaw: number; hp: number; k: number; d: number; team?: 'A' | 'B' }
+  | { t: 'shoot'; id: string; o: number[]; dir: number[]; fl?: boolean }
   | { t: 'hit'; from: string; to: string; dmg: number; head: boolean }
   | { t: 'death'; victim: string; killer: string }
   | { t: 'bots'; bots: { id: string; p: number[]; yaw: number; hp: number }[] };

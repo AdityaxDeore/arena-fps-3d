@@ -37,7 +37,15 @@ const PARTS = {
   tyre: ['old_tyre', null, 1400, 512, 'center'],
   trash: ['metal_trash_can', /^metal_trash_can(_lid|_handle_left|_handle_right)?$/, 2000, 512],
   propane: ['propane_tank', null, 1500, 512],
+  // v4 chunk 1: ground clutter
+  trashbag: ['trashbag', null, 900, 512],
+  canRust: ['can_rusted', null, 300, 256],
+  jerry: ['metal_jerrycan', null, 900, 512],
+  // plastic_crate_01 dropped: 18k tris of thin ribs that meshopt can't reduce below 10k for a 30 cm crate
+  oiltin: ['oil_tin', null, 500, 256],
 };
+// `--only a,b` re-optimises just those keys and merges them into the existing manifest
+const ONLY = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;
 const LOD1_MIN = 1200; // LOD0 at or below this many triangles is cheap enough to draw at any range
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
@@ -63,8 +71,10 @@ async function lod(doc, target, error) {
 }
 
 fs.mkdirSync(OUT, { recursive: true });
-const manifest = {};
+const MAN = path.join(ROOT, 'src/world/model_manifest.json');
+const manifest = ONLY ? JSON.parse(fs.readFileSync(MAN, 'utf8')) : {};
 for (const [key, [id, filter, target, px, pivot]] of Object.entries(PARTS)) {
+  if (ONLY && !ONLY.includes(key)) continue;
   const src = path.join(RAW, id, `${id}.gltf`);
   const doc = await io.read(src);
   if (filter) for (const n of doc.getRoot().listNodes()) if (!filter.test(n.getName())) n.dispose();
@@ -90,4 +100,4 @@ for (const [key, [id, filter, target, px, pivot]] of Object.entries(PARTS)) {
   const kb = f => Math.round(fs.statSync(path.join(OUT, f)).size / 1024);
   console.log(key.padEnd(11), id.padEnd(30), `tris ${srcTris} → ${tris}${lod1 ? ' / lod1 ' + lod1 : ''}`, 'size', b.max.map((v, i) => (v - b.min[i]).toFixed(2)).join('×'), kb(`${key}.glb`) + ' KB');
 }
-fs.writeFileSync(path.join(ROOT, 'src/world/model_manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
+fs.writeFileSync(MAN, JSON.stringify(manifest, null, 1) + '\n');

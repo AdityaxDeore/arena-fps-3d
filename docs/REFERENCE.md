@@ -1,0 +1,4 @@
+# Reference games + free asset stores (28 Dec 2026)
+Similar browser FPS: Krunker (speed/low-poly perf), Ev.io/Kirka (Three.js arena), Shell Shockers (Babylon, lightweight), War Brokers (vehicles/team), Ravok github.com/mshaheerz/ravok (open Three+Rapier multiplayer+bots+vehicles, starter), games.threejs.cc/action, browsergaming.com/genre/shooter, vibecruiser.com/t/fps. Forkspawn claims AAA Three.js - marketing, verify visually before trusting.
+Visual refs: Battlefield BF3/BF2042 Noshahr container yard, Division shipyard concept, COD/CS2 industrial daylight (Aditya images), Pinterest boards search: FPS environment concept art, industrial dockyard, container yard game art.
+Free stores CC0: Poly Haven (HDRI/PBR/models), ambientCG (PBR/decals), Kenney (kits), Quaternius (rigged chars, check pack licence), KayKit, OpenGameArt (per-asset licence), Poly Pizza (per-model), Mixamo (animation, account).

@@ -4,11 +4,14 @@ import { Gfx } from './core/renderer';
 import { CollisionWorld } from './physics/collision';
 import { Batcher } from './world/batch';
 import { makeMats } from './world/materials';
-import { loadTextures, setAnisotropy, hdriUrl } from './world/assets';
+import { loadTextures, loadDecals, setAnisotropy, hdriUrl } from './world/assets';
+import { water as waterMat } from './world/weather';
 import { loadSky } from './world/env';
 import * as P from './world/props';
 import { Props } from './world/models';
 import { buildDockyard } from './world/map_dockyard';
+import { loadGear, viewGun, Soldiers, Body, GunKey, Team, RIFLE_FIST } from './world/gear';
+import { FlameJet, FLAME_RANGE, FLAME_CONE } from './world/flame';
 import { mulberry32 } from './core/rng';
 import { roomPeerId, validMsg, relayTargets, damageFor, Msg } from './net';
 const $=(id:string)=>document.getElementById(id)!;
@@ -18,9 +21,11 @@ const scene=new THREE.Scene(); scene.fog=new THREE.Fog(0xcfe4f2,70,240);
 const camera=new THREE.PerspectiveCamera(74,1,0.03,500);
 const gfx=new Gfx(scene,camera); const renderer=gfx.renderer;
 // CC0 HDRI sky (background + PMREM IBL) and PBR texture sets load together; procedural dome only if the HDRI fails
-const [tex,skyInfo]=await Promise.all([
+// CC0 hero gear (Poly Haven weapons + Quaternius soldier) loads alongside; it is required, there is no procedural fallback
+const [tex,skyInfo,gear,decals]=await Promise.all([
   loadTextures(f=>{$('load').textContent='loading '+Math.round(f*100)+'%';}),
-  loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null)]);
+  loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null),
+  loadGear(),loadDecals()]);
 const sunOff=new THREE.Vector3(55,62,35);
 if(skyInfo){
   // sun follows the HDRI's sun; haze takes the HDRI's horizon colour so distant geometry melts into the sky
@@ -35,17 +40,20 @@ if(skyInfo){
   scene.add(sky);
   const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
 }
-const sun=new THREE.DirectionalLight(0xfff1de,3.0); sun.position.copy(sunOff); sun.castShadow=true;
+// warm dry-yard grade (no desert HDRI could be fetched this session): dust-warm haze, slightly lower fog start, amber sun
+if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xdcc7a2),0.55);(scene.fog as THREE.Fog).near=55;(scene.fog as THREE.Fog).far=210;}
+const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffe0b0:0xfff1de,3.0); sun.position.copy(sunOff); sun.castShadow=true;
 sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,far:220});
 sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.03; scene.add(sun,sun.target);
 // pure-sky HDRIs have a dark lower hemisphere and there is no GI: a warm hemisphere fill stands in for sunlit-concrete bounce
-scene.add(new THREE.HemisphereLight(0xc4d8ec,0xa89c8a,skyInfo?0.55:0.75));
+scene.add(new THREE.HemisphereLight(MAP==='industrial'?0xd6dde6:0xc4d8ec,MAP==='industrial'?0xc2a67c:0xa89c8a,skyInfo?0.55:0.75));
 const maxAniso=renderer.capabilities.getMaxAnisotropy();
 gfx.onTier(t=>{sun.shadow.mapSize.setScalar([1024,2048,4096][t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}
   setAnisotropy(Math.min(maxAniso,[4,8,16][t]));});
 // world build
 const col=new CollisionWorld(); col.bounds={minX:-46,maxX:46,minZ:-34,maxZ:34};
-const mats=makeMats(tex); const batch=new Batcher();
+const mats=makeMats(tex,decals); const batch=new Batcher();
+// sand-dusted yard slabs: the worn-concrete PBR set tinted toward dry sand (ambientCG Ground080 sand could not be downloaded)
 const kit:P.Kit={b:batch,m:mats,col,rng:mulberry32(1337)};
 const minimapShapes:{x:number;z:number;sx:number;sz:number;c:string}[]=[];
 /** PlaneGeometry with UVs in metres (textures repeat at their real-world size) */
@@ -125,117 +133,71 @@ batch.build(scene);
 // CC0 prop models stream in after the static batch; colliders already exist, so play is deterministic either way
 await props.build(scene,renderer,f=>{$('load').textContent='loading props '+Math.round(f*100)+'%';}).catch(e=>console.warn('[props] load failed',e));
 const triCount=Math.round(batch.tris+props.tris);
-// character (procedural soldier, animated limbs)
-function soldier(color:number){
-  const g=new THREE.Group();const M=(c:number,r=.8)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
-  const add=(geo:THREE.BufferGeometry,mat:THREE.Material,x:number,y:number,z:number)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=true;g.add(m);return m;};
-  const uni=M(color),dark=M(0x2a2e33),skin=M(0xc89878,.65);
-  add(new THREE.CapsuleGeometry(0.21,0.42,6,14),uni,0,1.18,0); // torso
-  add(new THREE.BoxGeometry(0.42,0.5,0.16),dark,0,1.22,0.17); // vest front
-  for(let i=0;i<3;i++)add(new THREE.BoxGeometry(0.1,0.16,0.06),M(0x4a5240),-0.13+i*0.13,1.08,0.27);
-  add(new THREE.SphereGeometry(0.145,20,16),skin,0,1.66,0);
-  add(new THREE.SphereGeometry(0.165,20,12,0,Math.PI*2,0,Math.PI*0.55),dark,0,1.7,0); // helmet
-  add(new THREE.BoxGeometry(0.2,0.07,0.05),dark,0,1.66,0.14); // visor
-  const limbs:THREE.Mesh[]=[];
-  for(const s of[-1,1]){
-    const arm=add(new THREE.CapsuleGeometry(0.075,0.42,5,10),uni,s*0.3,1.22,0.08);arm.rotation.x=-0.9;arm.rotation.z=s*0.25;limbs.push(arm);
-    const leg=add(new THREE.CapsuleGeometry(0.095,0.55,5,10),dark,s*0.13,0.48,0);limbs.push(leg);
-    add(new THREE.BoxGeometry(0.13,0.09,0.27),dark,s*0.13,0.05,0.05);
-  }
-  // held rifle
-  const gun=new THREE.Group();const gm=M(0x1c1e20,.45);
-  const gb=(sx:number,sy:number,sz:number,x:number,y:number,z:number)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),gm);m.position.set(x,y,z);gun.add(m);};
-  gb(0.06,0.09,0.62,0,0,0);gb(0.045,0.045,0.34,0,0.02,0.46);gb(0.05,0.16,0.09,0,-0.13,0.02);gb(0.05,0.07,0.2,0,0.09,-0.05);
-  gun.position.set(0.12,1.32,0.34);g.add(gun);
-  (g as any).limbs=limbs;return g;
-}
-function makeMesh(name:string,color:number){
-  const g=soldier(color);
+// characters: CC0 Quaternius SWAT, skinned + animated, team-tinted with a tiled fabric PBR detail layer
+const soldiers=new Soldiers(gear,{fabric:tex.fabric,leather:tex.leather,polymer:tex.polymer});
+// teams: A (blue, you + friendly bots) vs B (red). Soldier skins: friendly = slate/blue armband, hostile = olive/red armband
+type TeamId='A'|'B';
+const TC:Record<TeamId,string>={A:'#6fa8dc',B:'#d9694a'},TNAME:Record<TeamId,string>={A:'BLUE',B:'RED'};
+const bodyTeam=(t:TeamId):Team=>t==='A'?'friendly':'hostile';
+/** deterministic from the player id, so every peer agrees without a handshake: host is always A, guests split by id parity */
+const teamOfId=(id:string):TeamId=>id.startsWith('host-')?'A':([...id].reduce((s,c)=>s+c.charCodeAt(0),0)%2?'B':'A');
+const SCORE_LIMIT=30;
+const teamScore:Record<TeamId,number>={A:0,B:0};
+function makeBody(name:string,team:TeamId){
+  const body=soldiers.spawn(bodyTeam(team));
   const c=document.createElement('canvas');c.width=256;c.height=48;const x=c.getContext('2d')!;
-  x.font='bold 30px sans-serif';x.textAlign='center';x.fillStyle='rgba(0,0,0,.45)';x.fillRect(28,4,200,40);x.fillStyle='#fff';x.fillText(name,128,36);
-  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:false}));
-  sp.scale.set(1.7,0.32,1);sp.position.y=2.15;g.add(sp);scene.add(g);return g;
+  x.font='bold 30px sans-serif';x.textAlign='center';x.fillStyle='rgba(0,0,0,.45)';x.fillRect(28,4,200,40);x.fillStyle=TC[team];x.fillText(name,128,36);
+  // only teammates' tags show through walls; enemy tags are depth-tested (no wallhack)
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:team!=='A'}));
+  sp.scale.set(1.7,0.32,1);sp.position.y=2.15;body.root.add(sp);scene.add(body.root);return body;
 }
-// weapons + viewmodels with gloved hands
-type Weapon={name:string;dmg:number;rate:number;mag:number;reload:number;spread:number;zoom:number;auto:boolean;len:number;scope?:boolean};
+// weapons: real CC0 Poly Haven models in camera space (first-person arms arrive with the primary weapons, PLAN_V4 chunk 3)
+// hold = camera-space position of the sight line; sightDrop = sight line below the model's top edge
+// M4 / P90 / M249 are Quaternius Ultimate Gun Pack meshes (CC0) prepped in blender/prep_weapons.py; the flamethrower is original Blender work.
+// Their fist sits at the model origin; the rifle arms are re-seated onto it (gear.ts viewGun().fist).
+type Weapon={name:string;gear:GunKey;dmg:number;rate:number;mag:number;reload:number;spread:number;zoom:number;auto:boolean;hold:[number,number,number];sightDrop:number;scope?:boolean;
+  recoil:number;move:number;snd:[number,number,OscillatorType,number,number];flame?:boolean};
+const RIFLE_HOLD:[number,number,number]=[0.13,-0.1,0.02],PISTOL_HOLD:[number,number,number]=[0.125,-0.105,-0.34];
 const WEAPONS:Weapon[]=[
- {name:'VK-7 RIFLE',dmg:1,rate:0.115,mag:30,reload:1.4,spread:0.011,zoom:1.35,auto:true,len:0.85},
- {name:'KITE SMG',dmg:0.72,rate:0.07,mag:36,reload:1.15,spread:0.02,zoom:1.2,auto:true,len:0.62},
- {name:'LONGSHOT',dmg:3.4,rate:1.15,mag:5,reload:2.4,spread:0.0012,zoom:3.6,auto:false,len:1.12,scope:true}];
+ {name:'M4 CARBINE',gear:'m4',dmg:0.85,rate:0.08,mag:30,reload:2.0,spread:0.011,zoom:1.5,auto:true,hold:RIFLE_HOLD,sightDrop:0.012,recoil:0.3,move:1,snd:[170,.12,'sawtooth',.16,-110]},
+ {name:'AWM SNIPER',gear:'sniper',dmg:3.4,rate:1.4,mag:5,reload:2.8,spread:0.0012,zoom:3.6,auto:false,hold:RIFLE_HOLD,sightDrop:0.03,scope:true,recoil:0.9,move:0.85,snd:[95,.3,'sawtooth',.26,-60]},
+ {name:'P90 SMG',gear:'p90',dmg:0.55,rate:0.067,mag:50,reload:2.2,spread:0.018,zoom:1.3,auto:true,hold:RIFLE_HOLD,sightDrop:0.01,recoil:0.16,move:1.08,snd:[260,.08,'square',.1,-170]},
+ {name:'M249 LMG',gear:'m249',dmg:0.75,rate:0.085,mag:100,reload:5.0,spread:0.024,zoom:1.25,auto:true,hold:RIFLE_HOLD,sightDrop:0.02,recoil:0.22,move:0.82,snd:[120,.14,'sawtooth',.2,-80]},
+ {name:'FLAMETHROWER',gear:'flame',dmg:0,rate:0.05,mag:100,reload:3.0,spread:0,zoom:1.1,auto:true,hold:RIFLE_HOLD,sightDrop:0.02,recoil:0,move:0.9,snd:[90,.14,'sawtooth',.05,-20],flame:true},
+ {name:'PX-9 PISTOL',gear:'pistol',dmg:0.7,rate:0.085,mag:20,reload:1.25,spread:0.016,zoom:1.3,auto:true,hold:PISTOL_HOLD,sightDrop:0.004,recoil:0.32,move:1.04,snd:[150,.13,'sawtooth',.18,-100]}];
 let wi=0;const W=()=>WEAPONS[wi];
+const ammoOf=WEAPONS.map(w=>w.mag);
 const viewmodel=new THREE.Group();camera.add(viewmodel);scene.add(camera);
 let flashLight=new THREE.PointLight(0xffb060,0,9);
-// viewmodel placement: gun lower-right, stock exits the bottom-right corner; ADS shifts the sight line onto the crosshair
-const VM={x:0.17,y:-0.165,z:-0.5,sight:0.083};
+// viewmodel placement: gun lower-right; ADS moves the viewmodel by −hold so the sight line sits on the crosshair
+const VM={x:0,y:0,z:0,sight:0};
 function buildViewmodel(){
-  viewmodel.clear();const w=W();const L=w.len;
-  const std=(color:number,roughness:number,metalness:number,env=1)=>new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:env});
-  const steel=std(0x6d747c,.32,.85,1.3),polymer=std(0x3a3f45,.6,.05),furn=std(0x9c8662,.68,0),optic=std(0x1d4a6e,.05,.9,1.6);
-  const glove=std(0x454a42,.86,0),pad=std(0x2c302b,.7,0),sleeve=std(0x5f6d52,.95,0),cuff=std(0x4a5640,.9,0);
-  const g=new THREE.Group();
-  type O={rx?:number;ry?:number;rz?:number;s?:[number,number,number];p?:THREE.Object3D};
-  const add=(geo:THREE.BufferGeometry,mat:THREE.Material,x:number,y:number,z:number,o:O={})=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);
-    m.rotation.set(o.rx||0,o.ry||0,o.rz||0);if(o.s)m.scale.set(...o.s);(o.p||g).add(m);return m;};
-  const BX=(sx:number,sy:number,sz:number)=>new THREE.BoxGeometry(sx,sy,sz);
-  const CY=(r:number,h:number,seg=16)=>new THREE.CylinderGeometry(r,r,h,seg);
-  const CP=(r:number,len:number)=>new THREE.CapsuleGeometry(r,len,4,10);
-  const ball=new THREE.SphereGeometry(1,18,14);
-  // capsule starting at a point and running along a direction (forearms)
-  const limb=(mat:THREE.Material,r:number,len:number,from:THREE.Vector3,dir:THREE.Vector3,p:THREE.Object3D)=>{const d=dir.clone().normalize();
-    const m=new THREE.Mesh(CP(r,len),mat);m.position.copy(from).addScaledVector(d,len/2);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d);p.add(m);return m;};
-  // --- gun (barrel along -z, receiver centred at origin)
-  add(BX(0.05,0.075,L*0.5),polymer,0,0,-L*0.12);                       // receiver
-  add(BX(0.052,0.02,L*0.5),steel,0,0.042,-L*0.12);                     // top cover
-  for(let i=0;i<7;i++)add(BX(0.056,0.012,0.014),steel,0,0.057,-L*0.34+i*0.04); // rail teeth
-  add(BX(0.046,0.062,L*0.32),furn,0,-0.006,-L*0.52);                  // handguard
-  for(let i=0;i<4;i++)add(BX(0.048,0.012,0.03),polymer,0,0.004,-L*0.42-i*0.055); // vent slots
-  add(CY(0.0125,L*0.4),steel,0,0.014,-L*0.84,{rx:Math.PI/2});          // barrel
-  add(CY(0.021,0.075),steel,0,0.014,-L*1.06,{rx:Math.PI/2});           // muzzle brake
-  add(BX(0.034,0.15,0.062),polymer,0,-0.11,-L*0.2,{rx:0.16});          // magazine
-  add(BX(0.03,0.11,0.048),polymer,0,-0.085,L*0.1,{rx:-0.3});           // pistol grip (raked back)
-  add(BX(0.012,0.012,0.07),steel,0,-0.05,L*0.1-0.065);                 // trigger guard
-  add(BX(0.04,0.065,L*0.28),furn,0,-0.012,L*0.3);                      // stock
-  add(BX(0.042,0.04,0.02),pad,0,-0.012,L*0.45);                        // butt pad
-  if(w.scope){add(CY(0.026,0.22,20),steel,0,0.098,-L*0.16,{rx:Math.PI/2});
-    add(CY(0.032,0.045,20),steel,0,0.098,-L*0.16-0.12,{rx:Math.PI/2});
-    add(CY(0.028,0.006,20),optic,0,0.098,-L*0.16-0.143,{rx:Math.PI/2});
-    for(const dz of[-0.06,0.05])add(BX(0.03,0.04,0.02),steel,0,0.072,-L*0.16+dz);}
-  else{add(BX(0.01,0.04,0.012),steel,0,0.075,-L*0.66);                 // front post
-    add(BX(0.044,0.034,0.016),steel,0,0.07,-L*0.02);                   // rear aperture
-    add(BX(0.012,0.012,0.018),polymer,0,0.093,-L*0.02);}
-  // --- trigger hand in grip space (grip axis = y, front = -z); fingers wrap onto the near (-x) side
-  const gh=new THREE.Group();gh.position.set(0,-0.085,L*0.1);gh.rotation.x=-0.3;g.add(gh);
-  add(ball,glove,0.03,0,0.008,{s:[0.022,0.055,0.04],p:gh});             // back of hand
-  add(BX(0.012,0.06,0.03),pad,0.05,0.005,0.006,{p:gh});                 // knuckle pad
-  for(const[i,y]of[[0,-0.006],[1,-0.031],[2,-0.054]]as const){const r=0.0098-i*0.0007;
-    add(CP(r,0.026),glove,0.006,y,-0.034,{rz:Math.PI/2,p:gh});           // across the front
-    add(CP(r,0.02),glove,-0.022,y,-0.018,{rx:Math.PI/2,p:gh});}          // back along near side
-  add(CP(0.0095,0.036),glove,-0.02,0.042,-0.05,{rx:Math.PI/2-0.25,p:gh}); // index by the trigger
-  add(CP(0.011,0.036),glove,-0.024,0.05,0.002,{rx:Math.PI/2+0.35,p:gh});  // thumb along receiver
-  add(CY(0.031,0.045),cuff,0.04,-0.06,0.035,{rx:-0.75,rz:-0.35,p:gh});
-  limb(sleeve,0.034,0.34,new THREE.Vector3(0.045,-0.075,0.05),new THREE.Vector3(0.35,-0.62,0.7),gh);
-  // --- support hand under the handguard, fingers curl up the near side
-  const sh=new THREE.Group();sh.position.set(0,-0.006,-L*0.55);g.add(sh);
-  add(ball,glove,0.002,-0.052,0.004,{s:[0.034,0.02,0.048],p:sh});       // palm
-  for(const[i,z]of[[0,-0.033],[1,-0.012],[2,0.009],[3,0.029]]as const){const r=0.0096-(i===3?0.0015:0);
-    add(CP(r,0.026),glove,-0.031,-0.028,z,{rz:-0.25,p:sh});             // finger up the side
-    add(CP(r*0.95,0.012),glove,-0.026,0.002,z,{rz:0.5,p:sh});}          // tip curling over
-  add(BX(0.03,0.012,0.09),pad,-0.034,-0.03,-0.002,{p:sh});              // knuckle strip
-  add(CP(0.011,0.03),glove,0.032,-0.02,-0.018,{rx:Math.PI/2-0.3,p:sh});  // thumb (far side)
-  add(CY(0.03,0.045),cuff,-0.008,-0.08,0.03,{rx:0.55,p:sh});
-  limb(sleeve,0.033,0.42,new THREE.Vector3(-0.012,-0.09,0.04),new THREE.Vector3(-0.32,-0.72,0.6),sh);
-  g.position.set(VM.x,VM.y,VM.z);g.rotation.set(0.012,0,0);viewmodel.add(g);
-  VM.sight=w.scope?0.098:0.083;
-  flashLight.position.set(VM.x,VM.y+0.02,VM.z-L*1.1);viewmodel.add(flashLight);
+  viewmodel.clear();const w=W();
+  const g=viewGun(gear.guns[w.gear],w.sightDrop,w.gear==='sniper'?RIFLE_FIST:[0,0,0]);
+  [VM.x,VM.y,VM.z]=w.hold;
+  g.obj.position.set(VM.x,VM.y,VM.z);g.obj.rotation.set(0.012,-0.02,0);viewmodel.add(g.obj);
+  // gloved CC0 first-person arms, posed onto this gun's grip + support points in Blender (blender/prep_arms.py)
+  const armsKey=w.gear==='pistol'?'pistol':'sniper';
+  const ref=viewGun(gear.guns.sniper,0.03,RIFLE_FIST).fist;
+  viewmodel.add(soldiers.arms(armsKey,w.gear==='pistol'||w.gear==='sniper'?undefined:g.fist.clone().sub(ref)));
+  flashLight.position.set(VM.x,VM.y+0.01,VM.z-g.length-0.05);viewmodel.add(flashLight);
   $('weapon').textContent=w.name;
 }
 // entities
-type Ent={id:string;name:string;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;mesh?:THREE.Group;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number};
+type Ent={id:string;name:string;team:TeamId;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;body?:Body;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number;
+  target?:Ent;seen?:boolean;tgtT?:number;burn?:number;burnAcc?:number;burner?:string};
 const spawns=mapSpawns??[[-42,0],[42,0],[-42,-7],[42,7],[0,7],[0,-7],[-22,7],[22,-7]];
-const spawnPos=()=>{const s=spawns[Math.floor(Math.random()*spawns.length)];return new THREE.Vector3(s[0],0,s[1]);};
-const me:Ent={id:'me',name:'ADITYA',pos:MAP==='suburb'?new THREE.Vector3(-42,0,2.6):new THREE.Vector3(-42.6,0,28),yaw:MAP==='suburb'?-1.4:-Math.PI/2,hp:100,k:0,d:0};
+/** team A spawns on the west half, B on the east (map spawns sit behind full cover at both short ends) */
+const spawnPos=(team:TeamId=Math.random()<0.5?'A':'B')=>{const pool=spawns.filter(s=>team==='A'?s[0]<0:s[0]>0),a=pool.length?pool:spawns;const s=a[Math.floor(Math.random()*a.length)];return new THREE.Vector3(s[0],0,s[1]);};
+const me:Ent={id:'me',name:'ADITYA',team:'A',pos:MAP==='suburb'?new THREE.Vector3(-42,0,2.6):new THREE.Vector3(-42.6,0,28),yaw:MAP==='suburb'?-1.4:-Math.PI/2,hp:100,k:0,d:0};
 const others=new Map<string,Ent>();const bots:Ent[]=[];
-['VIPER','GHOST','RAZOR','HAVOC','ONYX'].forEach((n,i)=>{const b:Ent={id:'bot'+i,name:n,pos:spawnPos(),yaw:0,hp:100,k:0,d:0,bot:true,shootT:2+i,repath:0,walk:0};b.mesh=makeMesh(n,0x8a3a2e);bots.push(b);});
+// 3v3 in solo: you + VIPER + GHOST (blue) against RAZOR + HAVOC + ONYX (red)
+(['VIPER','GHOST','RAZOR','HAVOC','ONYX'] as const).forEach((n,i)=>{const team:TeamId=i<2?'A':'B';const b:Ent={id:'bot'+i,name:n,team,pos:spawnPos(team),yaw:0,hp:100,k:0,d:0,bot:true,shootT:2+i,repath:0,walk:0};b.body=makeBody(n,team);bots.push(b);});
+const entsAll=()=>[me,...bots,...others.values()];
+const entOf=(id:string)=>entsAll().find(e=>e.id===id);
+const flame=new FlameJet(scene);
+const remoteFlame=new Map<string,{o:THREE.Vector3;dir:THREE.Vector3;t:number}>();
+let shieldUntil=0,matchOver=0;
 // grid A* pathfinding
 function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
   const cs=4,gx=(x:number)=>Math.round((x+46)/cs),gz=(z:number)=>Math.round((z+34)/cs);
@@ -266,20 +228,30 @@ let peer:Peer|null=null,isHost=false,conns=new Map<string,DataConnection>(),host
 const send=(m:Msg)=>{if(isHost)conns.forEach(c=>c.open&&c.send(m));else hostConn?.open&&hostConn.send(m);};
 const nameOf=(id:string)=>id===me.id?me.name:others.get(id)?.name||bots.find(b=>b.id===id)?.name||id;
 function feed(s:string){const f=$('feed');f.innerHTML=s+'<br/>'+f.innerHTML.split('<br/>').slice(0,5).join('<br/>');}
+const tagOf=(e?:Ent,fallback='')=>e?'<b style="color:'+TC[e.team]+'">'+e.name+'</b>':fallback;
+/** one place for every kill: killfeed line (team-coloured names) + team score + match end. k/d counters stay with the caller */
+function registerKill(killerId:string,victimId:string){
+  const k=entOf(killerId),v=entOf(victimId);
+  feed(tagOf(k,nameOf(killerId))+' ▸ '+tagOf(v,nameOf(victimId)));
+  if(k&&v&&k.team!==v.team&&!matchOver){teamScore[k.team]++;
+    if(teamScore[k.team]>=SCORE_LIMIT){matchOver=7;feed('<b style="color:'+TC[k.team]+'">'+TNAME[k.team]+' TEAM WINS</b> '+teamScore.A+' – '+teamScore.B);}}
+}
+function resetMatch(){teamScore.A=teamScore.B=0;for(const e of entsAll()){e.k=0;e.d=0;}matchOver=0;feed('New match — first to '+SCORE_LIMIT);}
 function onMsg(m:any,from?:DataConnection){
   if(!validMsg(m))return;
   if(isHost&&from)for(const id of relayTargets(true,from.peer,[...conns.keys()]))conns.get(id)?.send(m);
   if(m.t==='state'&&m.id!==me.id){let e=others.get(m.id);
-    if(!e){e={id:m.id,name:m.name,pos:new THREE.Vector3(),yaw:0,hp:100,k:0,d:0,walk:0};e.mesh=makeMesh(m.name,0x2e5a8a);others.set(m.id,e);feed(m.name+' joined');}
+    if(!e){const team:TeamId=m.team??teamOfId(m.id);e={id:m.id,name:m.name,team,pos:new THREE.Vector3(),yaw:0,hp:100,k:0,d:0,walk:0};e.body=makeBody(m.name,team);others.set(m.id,e);feed(tagOf(e)+' joined '+TNAME[team]);}
     e.pos.set(m.p[0],m.p[1],m.p[2]);e.yaw=m.yaw;e.hp=m.hp;e.k=m.k;e.d=m.d;e.lastSeen=performance.now();}
-  else if(m.t==='shoot'&&m.id!==me.id)tracer(new THREE.Vector3(...m.o),new THREE.Vector3(...m.dir),0xffcc88,60);
+  else if(m.t==='shoot'&&m.id!==me.id){const o=new THREE.Vector3(...m.o),d=new THREE.Vector3(...m.dir);
+    if(m.fl)remoteFlame.set(m.id,{o,dir:d,t:0.2});else tracer(o,d,0xffcc88,60);others.get(m.id)?.body?.shot();}
   else if(m.t==='hit'&&m.to===me.id)hurt(m.dmg,m.from);
-  else if(m.t==='death'){feed(nameOf(m.killer)+' ▸ '+nameOf(m.victim));const e=others.get(m.victim);if(e)e.hp=0;}
+  else if(m.t==='death'){registerKill(m.killer,m.victim);const e=entOf(m.victim);if(e&&e!==me)e.hp=0;}
   else if(m.t==='bots'&&!isHost)m.bots.forEach((sb:any)=>{const b=bots.find(x=>x.id===sb.id);if(b){b.pos.set(sb.p[0],sb.p[1],sb.p[2]);b.yaw=sb.yaw;b.hp=sb.hp;}});
 }
 function startNet(host:boolean,code:string){
   isHost=host;me.name=(($('name')as HTMLInputElement).value||'PLAYER').toUpperCase();
-  me.id=host?'host-'+me.name:'p-'+Math.random().toString(36).slice(2,8);
+  me.id=host?'host-'+me.name:'p-'+Math.random().toString(36).slice(2,8);me.team=teamOfId(me.id);me.pos.copy(spawnPos(me.team));
   $('status').textContent=host?'Creating room '+code+'…':'Joining '+code+'…';
   peer=new Peer(host?roomPeerId(code):undefined as any,{debug:0});
   peer.on('open',()=>{if(host){netStatus='hosting '+code;begin();}
@@ -290,12 +262,19 @@ function startNet(host:boolean,code:string){
   peer.on('error',(e:any)=>$('status').textContent='Network: '+e.type+(e.type==='unavailable-id'?' — code taken, join instead.':''));
 }
 // gameplay
-let pitch=0,vy=0,ammo=30,reloading=0,ads=false,firing=false,fireT=0,recoil=0,bob=0;
+let pitch=0,vy=0,ammo=WEAPONS[0].mag,reloading=0,ads=false,firing=false,fireT=0,recoil=0,bob=0;
 const keys=new Set<string>();let joyVec={x:0,y:0};
 const isTouch=matchMedia('(pointer:coarse)').matches;
-addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='KeyR')reload();
-  if(e.code==='Digit1'||e.code==='Digit2'||e.code==='Digit3'){wi=+e.code.slice(-1)-1;ammo=W().mag;buildViewmodel();}});
-addEventListener('keyup',e=>keys.delete(e.code));
+/** switch slot, keeping each weapon's own magazine */
+function selectWeapon(i:number){if(i===wi||i<0||i>=WEAPONS.length)return;ammoOf[wi]=ammo;wi=i;ammo=ammoOf[wi];reloading=0;viewmodel.rotation.x=0;buildViewmodel();}
+// Tab: full scoreboard grouped by team
+const sb=document.createElement('div');
+sb.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);min-width:420px;background:rgba(10,10,12,.82);border-radius:12px;padding:16px 22px;font-size:14px;line-height:1.8;display:none;pointer-events:none;z-index:5';
+document.body.appendChild(sb);
+addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='Tab'){e.preventDefault();sb.style.display=mode==='play'?'block':'none';}if(e.code==='KeyR')reload();
+  const slot=/^Digit[1-9]$/.test(e.code)?+e.code.slice(-1)-1:-1;
+  if(slot>=0)selectWeapon(slot);});
+addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='Tab')sb.style.display='none';});
 // requestPointerLock returns a promise that rejects without a user gesture / right after an exit — swallow it
 function lockPointer(){try{const p=renderer.domElement.requestPointerLock() as unknown as Promise<void>|undefined;p?.catch?.(()=>{});}catch{}}
 renderer.domElement.addEventListener('click',()=>{if(mode==='play'&&!isTouch)lockPointer();});
@@ -304,7 +283,7 @@ document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==rende
 addEventListener('mousedown',e=>{if(mode==='play'&&document.pointerLockElement){if(e.button===0)firing=true;if(e.button===2)ads=true;}});
 addEventListener('mouseup',e=>{if(e.button===0)firing=false;if(e.button===2)ads=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
-function reload(){if(ammo<W().mag&&!reloading){reloading=W().reload;beep(480,.09,'square',.06);}}
+function reload(){if(ammo<W().mag&&!reloading&&me.hp>0){reloading=W().reload;beep(480,.09,'square',.06);}}
 const tracers:{l:THREE.Line;life:number}[]=[];
 function tracer(o:THREE.Vector3,dir:THREE.Vector3,color=0xffdd99,maxD=90){
   const wallD=col.raycast(o,dir,maxD);const end=o.clone().add(dir.clone().multiplyScalar(wallD));
@@ -329,7 +308,7 @@ function explode(p:THREE.Vector3){
 }
 function shoot(){
   if(reloading)return;if(ammo<=0){reload();return;}
-  ammo--;fireT=W().rate;recoil=Math.min(1,recoil+(W().scope?0.9:0.32));sShoot();flashLight.intensity=22;
+  ammo--;fireT=W().rate;recoil=Math.min(1,recoil+W().recoil);{const[f,d,t,g,sl]=W().snd;beep(f,d,t,g,sl);beep(850,.04,'square',.05,-550);}flashLight.intensity=22;
   const dir=new THREE.Vector3();camera.getWorldDirection(dir);
   const sp=W().spread*(ads?0.25:1);dir.x+=(Math.random()-.5)*sp*2;dir.y+=(Math.random()-.5)*sp*2;dir.normalize();
   const origin=camera.position.clone();
@@ -344,7 +323,7 @@ function shoot(){
       return;}}
   const targets=[...(isHost||!peer?bots:[]),...others.values()];
   let best:{e:Ent;dist:number;head:boolean}|null=null;
-  for(const e of targets){if(e.hp<=0)continue;
+  for(const e of targets){if(e.hp<=0||e.team===me.team)continue; // no friendly fire
     for(const[hy,head]of[[1.66,true],[1.15,false]]as const){
       const c=e.pos.clone();c.y+=hy;const to=c.sub(origin);const dist=to.length();
       if(dist>wallD+0.6)continue;
@@ -352,30 +331,66 @@ function shoot(){
       if(ang<Math.atan2(head?0.22:0.48,dist)&&(!best||dist<best.dist))best={e,dist,head};}}
   if(best){const dmg=Math.round(damageFor(best.head,best.dist)*W().dmg);beep(1250,.06,'sine',.09);
     $('hit').textContent=best.head?'HEADSHOT '+dmg:'HIT '+dmg;$('hit').style.opacity='1';setTimeout(()=>$('hit').style.opacity='0',320);
-    if(best.e.bot)damageBot(best.e,dmg);else send({t:'hit',from:me.id,to:best.e.id,dmg,head:best.head});}
+    if(best.e.bot)damageBot(best.e,dmg,me);else send({t:'hit',from:me.id,to:best.e.id,dmg,head:best.head});}
 }
-function damageBot(b:Ent,dmg:number){b.hp-=dmg;if(b.hp<=0){b.d++;me.k++;feed(me.name+' ▸ '+b.name);send({t:'death',victim:b.id,killer:me.id});
-  setTimeout(()=>{b.hp=100;b.pos.copy(spawnPos());b.path=undefined;},2500);}}
-function hurt(dmg:number,from:string){if(me.hp<=0||mode!=='play')return;me.hp-=dmg;beep(210,.16,'triangle',.14,-110);
+/** `by` gets the kill; bots respawn on their own team's side after 2.5 s */
+function damageBot(b:Ent,dmg:number,by:Ent){if(b.hp<=0)return;b.hp-=dmg;if(b.hp<=0){b.d++;by.k++;b.burn=0;registerKill(by.id,b.id);send({t:'death',victim:b.id,killer:by.id});
+  setTimeout(()=>{b.hp=100;b.pos.copy(spawnPos(b.team));b.path=undefined;b.target=undefined;},2500);}}
+function hurt(dmg:number,from:string){if(me.hp<=0||mode!=='play'||performance.now()<shieldUntil)return;me.hp-=dmg;beep(210,.16,'triangle',.14,-110);
   $('dmg').style.opacity='1';setTimeout(()=>$('dmg').style.opacity='0',200);
-  if(me.hp<=0){me.d++;const k=others.get(from)||bots.find(b=>b.id===from);if(k)k.k++;
-    feed(nameOf(from)+' ▸ '+me.name);send({t:'death',victim:me.id,killer:from});
-    setTimeout(()=>{me.hp=100;me.pos.copy(spawnPos());ammo=W().mag;},2200);}}
+  if(me.hp<=0){me.d++;firing=false;const k=others.get(from)||bots.find(b=>b.id===from);if(k)k.k++;
+    registerKill(from,me.id);send({t:'death',victim:me.id,killer:from});
+    // respawn on our own side behind cover, 2 s of spawn protection, full loadout
+    setTimeout(()=>{me.hp=100;me.pos.copy(spawnPos(me.team));vy=0;ammoOf.forEach((_,i)=>ammoOf[i]=WEAPONS[i].mag);ammo=ammoOf[wi];reloading=0;shieldUntil=performance.now()+2000;},2200);}}
+// flamethrower: particles from the nozzle + a cone test against enemies; contact sets them burning (damage over time)
+let flameSnd=0,flameNet=0;
+function fireFlame(dt:number){
+  if(reloading||me.hp<=0)return;if(ammo<=0){reload();return;}
+  ammo=Math.max(0,ammo-dt*18);
+  const dir=new THREE.Vector3();camera.getWorldDirection(dir);
+  const right=new THREE.Vector3().crossVectors(dir,camera.up).normalize();
+  const o=camera.position.clone().addScaledVector(dir,0.9).addScaledVector(right,0.14);o.y-=0.14;
+  flame.emit(o,dir,dt);flashLight.intensity=14;
+  flameSnd-=dt;if(flameSnd<=0){flameSnd=0.1;const[f,d,t,g,sl]=W().snd;beep(f,d,t,g,sl);}
+  flameNet-=dt;if(flameNet<=0){flameNet=0.12;send({t:'shoot',id:me.id,o:o.toArray(),dir:dir.toArray(),fl:true});}
+  const reach=Math.min(FLAME_RANGE,col.raycast(o,dir,FLAME_RANGE));
+  for(const e of[...(isHost||!peer?bots:[]),...others.values()]){if(e.hp<=0||e.team===me.team)continue;
+    const c=e.pos.clone();c.y+=1.1;const to=c.sub(o),dist=to.length();if(dist>reach+0.8)continue;
+    if(Math.acos(THREE.MathUtils.clamp(to.normalize().dot(dir),-1,1))<FLAME_CONE+Math.atan2(0.45,dist)){e.burn=2.5;e.burner=me.id;}}
+}
+/** burning enemies take ~14 hp/s, applied in ≥4 hp ticks (network hits for remote players); embers rise off them */
+function tickBurn(dt:number){
+  for(const e of[...bots,...others.values()]){if(!e.burn||e.burn<=0)continue;
+    e.burn-=dt;if(e.hp<=0){e.burn=0;continue;}
+    if(e.body)flame.emit(e.pos.clone().setY(e.pos.y+0.9),new THREE.Vector3(0,1,0),dt*0.5,0.12,5);
+    e.burnAcc=(e.burnAcc||0)+dt*14;
+    if(e.burnAcc>=4){const dmg=Math.round(e.burnAcc);e.burnAcc=0;
+      if(e.bot){if(isHost||!peer)damageBot(e,dmg,me);}else send({t:'hit',from:me.id,to:e.id,dmg,head:false});}}
+}
 let qaFreeze=false;
 function updateBots(dt:number){
   if((peer&&!isHost)||qaFreeze)return;
   for(const b of bots){if(b.hp<=0)continue;
-    const eye=b.pos.clone();eye.y+=1.55;const myEye=me.pos.clone();myEye.y+=1.4;
-    const dist=b.pos.distanceTo(me.pos);const see=me.hp>0&&dist<55&&col.los(eye,myEye);
+    const eye=b.pos.clone();eye.y+=1.55;
+    // target = nearest enemy-team entity, preferring ones in line of sight; re-evaluated 3×/s
+    b.tgtT=(b.tgtT||0)-dt;
+    if(b.tgtT<=0){b.tgtT=0.3+Math.random()*0.1;let best:Ent|undefined,bs=1e9,bseen=false;
+      for(const e of entsAll()){if(e.team===b.team||e.hp<=0)continue;
+        const d=b.pos.distanceTo(e.pos),ee=e.pos.clone();ee.y+=1.4;const vis=d<55&&col.los(eye,ee);
+        if(d-(vis?1000:0)<bs){bs=d-(vis?1000:0);best=e;bseen=vis;}}
+      b.target=best;b.seen=bseen;}
+    const tgt=b.target;if(!tgt||tgt.hp<=0){b.target=undefined;continue;}
+    const myEye=tgt.pos.clone();myEye.y+=1.4;
+    const dist=b.pos.distanceTo(tgt.pos);const see=!!b.seen&&dist<55;
     b.repath=(b.repath||0)-dt;
     if(!see||dist>16){
-      if(b.repath<=0||!b.path||(b.pathI??0)>=b.path.length){b.path=findPath(b.pos,me.pos);b.pathI=1;b.repath=4+Math.random()*3;}
+      if(b.repath<=0||!b.path||(b.pathI??0)>=b.path.length){b.path=findPath(b.pos,tgt.pos);b.pathI=1;b.repath=4+Math.random()*3;}
       const wp=b.path[Math.min(b.pathI??1,b.path.length-1)];
       if(wp){const to=wp.clone().sub(b.pos);to.y=0;
         if(to.length()<1.6)b.pathI=(b.pathI??1)+1;
         else{b.yaw=Math.atan2(to.x,to.z);b.pos.add(to.normalize().multiplyScalar(dt*3.6));b.walk=(b.walk||0)+dt*9;}}
     }else{
-      b.yaw=Math.atan2(me.pos.x-b.pos.x,me.pos.z-b.pos.z);
+      b.yaw=Math.atan2(tgt.pos.x-b.pos.x,tgt.pos.z-b.pos.z);
       const side=new THREE.Vector3(Math.cos(b.yaw),0,-Math.sin(b.yaw));
       b.pos.add(side.multiplyScalar(Math.sin(performance.now()/900+b.pos.x)*dt*2.2));b.walk=(b.walk||0)+dt*7;
     }
@@ -383,9 +398,10 @@ function updateBots(dt:number){
     b.shootT=(b.shootT||2)-dt;
     if(see&&b.shootT<=0&&dist<42){b.shootT=1.15+Math.random()*1.5;
       const dir=myEye.clone().sub(eye).normalize();dir.x+=(Math.random()-.5)*.085;dir.y+=(Math.random()-.5)*.045;dir.normalize();
-      tracer(eye,dir,0xff8866,60);beep(135,.11,'sawtooth',Math.max(.015,.12-dist*.0025),-85);
+      tracer(eye,dir,b.team==='A'?0x9cc8ff:0xff8866,60);b.body?.shot();beep(135,.11,'sawtooth',Math.max(.015,.12-b.pos.distanceTo(me.pos)*.0025),-85);
       const wallD=col.raycast(eye,dir,60);
-      if(wallD>=dist-1&&Math.random()<(dist<15?.4:.22))hurt(8+Math.random()*8,b.id);}
+      if(wallD>=dist-1&&Math.random()<(dist<15?.4:.22)){const dmg=8+Math.random()*8;
+        if(tgt===me)hurt(dmg,b.id);else if(tgt.bot)damageBot(tgt,Math.round(dmg),b);else send({t:'hit',from:b.id,to:tgt.id,dmg:Math.round(dmg),head:false});}}
   }
 }
 // HUD minimap
@@ -395,7 +411,12 @@ function drawMap(){
   const sx=(v:number)=>(v+46)/92*120,sz=(v:number)=>(v+34)/68*120;
   x.fillStyle='#5a6a72';for(const s of minimapShapes)x.fillRect(sx(s.x-s.sx/2),sz(s.z-s.sz/2),s.sx/92*120,s.sz/68*120);
   const dot=(p:THREE.Vector3,col:string)=>{x.fillStyle=col;x.beginPath();x.arc(sx(p.x),sz(p.z),3.4,0,7);x.fill();};
-  bots.forEach(b=>b.hp>0&&dot(b.pos,'#ff5544'));others.forEach(e=>e.hp>0&&dot(e.pos,'#44ccff'));dot(me.pos,'#ffffff');
+  // spawn zones (team-coloured, faint), then every living player in its team colour, you in white with a heading tick
+  for(const s of spawns){x.fillStyle=(s[0]<0?TC.A:TC.B)+'55';x.fillRect(sx(s[0])-3,sz(s[1])-3,6,6);}
+  // teammates always; enemies only while in your line of sight (no radar wallhack)
+  const meEye=me.pos.clone().setY(me.pos.y+1.5);
+  for(const e of entsAll())if(e!==me&&e.hp>0&&(e.team===me.team||col.los(meEye,e.pos.clone().setY(e.pos.y+1.4))))dot(e.pos,TC[e.team]);
+  dot(me.pos,'#ffffff');x.strokeStyle='#fff';x.lineWidth=2;x.beginPath();x.moveTo(sx(me.pos.x),sz(me.pos.z));x.lineTo(sx(me.pos.x-Math.sin(me.yaw)*5),sz(me.pos.z-Math.cos(me.yaw)*5));x.stroke();
 }
 function begin(){
   mode='play';$('menu').style.display='none';$('hud').style.display='block';
@@ -407,7 +428,7 @@ $('join').onclick=()=>startNet(false,($('room')as HTMLInputElement).value||'AREN
 $('solo').onclick=()=>{me.name=(($('name')as HTMLInputElement).value||'PLAYER').toUpperCase();begin();};
 ($('mapsel')as HTMLSelectElement).value=MAP;
 ($('mapsel')as HTMLSelectElement).onchange=e=>{location.search='?map='+(e.target as HTMLSelectElement).value;};
-($('weaponsel')as HTMLSelectElement).onchange=e=>{wi=+(e.target as HTMLSelectElement).value;ammo=W().mag;buildViewmodel();};
+($('weaponsel')as HTMLSelectElement).onchange=e=>selectWeapon(+(e.target as HTMLSelectElement).value);
 ($('quality')as HTMLSelectElement).onchange=e=>{const v=(e.target as HTMLSelectElement).value;
   gfx.auto=v==='auto';if(!gfx.auto)gfx.applyTier(v==='ultra'?2:v==='high'?1:0);};
 // touch
@@ -430,7 +451,21 @@ $('load').textContent='ready — '+triCount.toLocaleString()+' map tris · '+MAP
 (window as any).__qa={start:()=>{me.name='QA';begin();},shoot,
   view:(x:number,z:number,yaw:number,p=0)=>{qaFreeze=true;me.pos.set(x,0,z);me.yaw=yaw;pitch=p;bots.forEach(b=>b.pos.set(0,-50,0));},
   live:()=>{qaFreeze=false;},
-  sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,bots:bots.length,map:MAP,tris:triCount,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls})};
+  weapon:(i:number)=>{wi=THREE.MathUtils.clamp(i,0,WEAPONS.length-1);ammo=ammoOf[wi]=W().mag;buildViewmodel();return W().name;},
+  /** team-deathmatch snapshot for QA: scores, per-team rosters */
+  tdm:()=>({score:{...teamScore},limit:SCORE_LIMIT,me:me.team,roster:entsAll().map(e=>[e.name,e.team,e.hp>0,e.k,e.d])}),
+  kill:(i:number)=>{const b=bots[i];if(b)damageBot(b,999,me);},
+  /** put bot i `d` m ahead of the camera (`side` m to the right), stepping closer until the spot is free and visible; it faces the camera */
+  placeAhead:(i:number,d:number,side=0)=>{const b=bots[i];if(!b)return null;
+    const f=new THREE.Vector3(-Math.sin(me.yaw),0,-Math.cos(me.yaw)),r=new THREE.Vector3(Math.cos(me.yaw),0,-Math.sin(me.yaw));
+    const eye=me.pos.clone();eye.y+=1.62;
+    for(let k=d;k>2;k-=0.5){const p=me.pos.clone().addScaledVector(f,k).addScaledVector(r,side);p.y=0;
+      if(col.blocked(p.x,p.z,0.5))continue;const chest=p.clone();chest.y=1.3;if(!col.los(eye,chest))continue;
+      b.pos.copy(p);b.yaw=Math.atan2(me.pos.x-p.x,me.pos.z-p.z);b.hp=100;return [+p.x.toFixed(2),+p.z.toFixed(2),+k.toFixed(1)];}
+    return null;},
+  /** gun model matrix in camera space per weapon: the `gm` input of blender/prep_arms.py */
+  vm:()=>WEAPONS.map(w=>{const g=viewGun(gear.guns[w.gear],w.sightDrop);g.obj.position.set(...w.hold);g.obj.rotation.set(0.012,-0.02,0);g.obj.updateMatrixWorld(true);return [w.gear,g.gun.matrixWorld.elements.map(n=>+n.toFixed(5))];}),
+  sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,weapon:W().name,bots:bots.length,map:MAP,tris:triCount,charTris:soldiers.tris,rig:soldiers.info,frameTris:renderer.info.render.triangles,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls})};
 if(params.get('qa')){me.name='QA';begin();if(MAP==='suburb'){me.pos.set(-42,0,2.6);me.yaw=-1.4;}else me.yaw=-1.25;pitch=-0.04;}
 const _origin=new THREE.Vector3();
 let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
@@ -445,13 +480,14 @@ function loop(now:number){
   else{
     viewmodel.visible=!(ads&&W().scope);
     const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight');
-    const sp=(sprint?8.4:5.4)*(ads?0.55:1);
-    const f=(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0)+joyVec.y;
-    const r=(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0)+joyVec.x;
+    const alive=me.hp>0;
+    const sp=(sprint?8.4:5.4)*(ads?0.55:1)*W().move;
+    const f=alive?(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0)+joyVec.y:0;
+    const r=alive?(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0)+joyVec.x:0;
     const sin=Math.sin(me.yaw),cos=Math.cos(me.yaw);
     const mv=new THREE.Vector3(-sin*f+cos*r,0,-cos*f-sin*r);
     if(mv.lengthSq()>0){mv.normalize().multiplyScalar(sp*dt);me.pos.add(mv);bob+=dt*(sprint?11:8);}
-    if(keys.has('Space')&&me.pos.y<=col.groundAt(me.pos,.42)+0.02)vy=5.4;
+    if(alive&&keys.has('Space')&&me.pos.y<=col.groundAt(me.pos,.42)+0.02)vy=5.4;
     vy-=14*dt;me.pos.y+=vy*dt;
     col.resolve(me.pos,0.42,1.8);
     const g=col.groundAt(me.pos,0.42);if(me.pos.y<g){me.pos.y=g;vy=0;}
@@ -462,19 +498,27 @@ function loop(now:number){
     viewmodel.position.set(ads?-VM.x:Math.cos(bob*0.5)*0.004,ads?-(VM.y+VM.sight):Math.sin(bob)*0.004,(ads?0.07:0)+recoil*0.05);
     if(reloading){reloading-=dt;viewmodel.rotation.x=Math.sin((1-reloading/W().reload)*Math.PI)*0.7;
       if(reloading<=0){ammo=W().mag;viewmodel.rotation.x=0;}}
-    if(firing&&fireT<=0&&(W().auto||true)){shoot();if(!W().auto)firing=false;}
+    if(alive&&firing){if(W().flame)fireFlame(dt);else if(fireT<=0){shoot();if(!W().auto)firing=false;}}
+    flame.update(dt);
+    for(const[id,rf]of remoteFlame){rf.t-=dt;if(rf.t<=0)remoteFlame.delete(id);else flame.emit(rf.o,rf.dir,dt);}
+    tickBurn(dt);
+    if(matchOver>0){matchOver-=dt;if(matchOver<=0)resetMatch();}
     updateBots(dt);
-    for(const e of[...bots,...others.values()]){if(!e.mesh)continue;
-      e.mesh.visible=e.hp>0;e.mesh.position.copy(e.pos);e.mesh.rotation.y=e.yaw;
-      const limbs=(e.mesh as any).limbs as THREE.Mesh[]|undefined;
-      if(limbs){const w=Math.sin((e.walk=(e.walk||0)+dt*8));limbs[2].rotation.x=w*0.55;limbs[3].rotation.x=-w*0.55;}}
+    // death clip plays out (≈2 s) before the body hides until respawn
+    for(const e of[...bots,...others.values()]){if(!e.body)continue;
+      e.body.update(dt,e.pos,e.yaw,e.hp>0);e.body.root.visible=e.hp>0||e.body.deadFor<2.2;}
     netT-=dt;
-    if(peer&&netT<=0){netT=0.06;send({t:'state',id:me.id,name:me.name,p:me.pos.toArray(),yaw:me.yaw,hp:me.hp,k:me.k,d:me.d});
+    if(peer&&netT<=0){netT=0.06;send({t:'state',id:me.id,name:me.name,p:me.pos.toArray(),yaw:me.yaw,hp:me.hp,k:me.k,d:me.d,team:me.team});
       if(isHost)send({t:'bots',bots:bots.map(b=>({id:b.id,p:b.pos.toArray(),yaw:b.yaw,hp:b.hp}))});}
     $('stats').innerHTML='❤ '+Math.max(0,Math.round(me.hp))+' &nbsp; K '+me.k+' / D '+me.d+' &nbsp; '+fps+'fps '+netStatus;
-    $('ammo').innerHTML=(reloading?'···':ammo)+'<span style="font-size:15px;opacity:.7"> / '+W().mag+'</span>';
-    const rows=[me,...bots,...others.values()].sort((a,b)=>b.k-a.k).map(e=>e.name+' — '+e.k+'/'+e.d).join('<br/>');
-    $('board').innerHTML='<b>'+(MAP==='industrial'?'DOCKYARD':'LARKSPUR')+'</b><br/>'+rows;
+    $('ammo').innerHTML=(reloading?'···':Math.ceil(ammo))+'<span style="font-size:15px;opacity:.7"> / '+W().mag+(W().flame?' fuel':'')+'</span>';
+    const rowsOf=(t:TeamId)=>entsAll().filter(e=>e.team===t).sort((a,b)=>b.k-a.k);
+    const teamHdr=(t:TeamId)=>'<b style="color:'+TC[t]+'">'+TNAME[t]+' '+teamScore[t]+'</b>';
+    $('board').innerHTML=teamHdr('A')+' <span style="opacity:.6">—</span> '+teamHdr('B')+' <span style="opacity:.6;font-size:11px">first to '+SCORE_LIMIT+'</span>'
+      +(me.hp<=0?'<br/><span style="color:#d9694a">DOWN — respawning</span>':'');
+    if(sb.style.display==='block')sb.innerHTML=(['A','B'] as TeamId[]).map(t=>'<div style="color:'+TC[t]+';font-weight:800;margin-top:6px">'+TNAME[t]+' — '+teamScore[t]+'</div>'
+      +rowsOf(t).map(e=>'<div style="display:flex;justify-content:space-between;color:'+(e===me?'#fff':'#ddd')+'"><span>'+e.name+(e.bot?' <small style="opacity:.5">BOT</small>':'')+(e.hp<=0?' ✕':'')+'</span><span>'+e.k+' / '+e.d+'</span></div>').join('')).join('')
+      +'<div style="opacity:.5;font-size:11px;margin-top:8px">'+(MAP==='industrial'?'DOCKYARD':'LARKSPUR')+' · team deathmatch · K / D</div>';
     drawMap();
   }
   for(let i=tracers.length-1;i>=0;i--){tracers[i].life-=dt;(tracers[i].l.material as THREE.Material).opacity=Math.max(0,tracers[i].life*12);

@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 type Entry = { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; receive: boolean };
 const KEEP = new Set(['position', 'normal', 'uv']);
+/** materials with `userData.aux` get a per-vertex float (e.g. a container's base height for the weathering shader) */
 const _c = new THREE.Color();
 
 export class Batcher {
@@ -20,7 +21,7 @@ export class Batcher {
     const e = this.entry(mat); e.cast = cast; e.receive = receive;
   }
 
-  add(geo: THREE.BufferGeometry, mat: THREE.Material, m?: THREE.Matrix4, color?: THREE.ColorRepresentation) {
+  add(geo: THREE.BufferGeometry, mat: THREE.Material, m?: THREE.Matrix4, color?: THREE.ColorRepresentation, aux = 0) {
     const g = geo.clone();
     for (const k of Object.keys(g.attributes)) if (!KEEP.has(k)) g.deleteAttribute(k);
     const n = g.attributes.position.count;
@@ -34,6 +35,7 @@ export class Batcher {
       for (let i = 0; i < n; i++) { a[i * 3] = _c.r; a[i * 3 + 1] = _c.g; a[i * 3 + 2] = _c.b; }
       g.setAttribute('color', new THREE.BufferAttribute(a, 3));
     }
+    if (mat.userData.aux) g.setAttribute('aux', new THREE.BufferAttribute(new Float32Array(n).fill(aux), 1));
     g.clearGroups();
     this.entry(mat).geos.push(g);
   }
