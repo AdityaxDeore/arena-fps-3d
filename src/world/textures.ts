@@ -92,3 +92,43 @@ export function atlasUV(label: (typeof ATLAS)[number]): [number, number, number,
   const i = ATLAS.indexOf(label), col = i % 4, row = Math.floor(i / 4);
   return [col / 4, 1 - (row + 1) / 8, (col + 1) / 4, 1 - row / 8];
 }
+
+/** ground grime atlas, 2×2 cells of 256 px with alpha: 0 oil pool, 1 drip trail, 2 rust bleed, 3 tyre scuff */
+export function stainAtlas() {
+  const r = mulberry32(91), S = 512, C = 256;
+  const [c, g] = canvas(S);
+  g.clearRect(0, 0, S, S);
+  const cell = (i: number, fn: (cx: number, cy: number) => void) => {
+    g.save(); g.beginPath(); g.rect((i % 2) * C, Math.floor(i / 2) * C, C, C); g.clip();
+    fn((i % 2) * C + C / 2, Math.floor(i / 2) * C + C / 2); g.restore();
+  };
+  // oil pool: overlapping dark blots with a darker core and a faint halo
+  cell(0, (x, y) => {
+    for (let k = 0; k < 26; k++) blot(g, x + range(r, -55, 55), y + range(r, -45, 45), range(r, 18, 62), 'rgba(18,15,12,A)', range(r, 0.25, 0.5));
+    for (let k = 0; k < 8; k++) blot(g, x + range(r, -25, 25), y + range(r, -20, 20), range(r, 12, 30), 'rgba(6,5,4,A)', 0.55);
+  });
+  // drip trail: a line of drops (vehicle leak)
+  cell(1, (x, y) => {
+    for (let k = 0; k < 30; k++) { const t = k / 29; blot(g, x - 110 + t * 220 + range(r, -6, 6), y + Math.sin(t * 5) * 14 + range(r, -6, 6), range(r, 5, 15), 'rgba(16,13,10,A)', range(r, 0.35, 0.7)); }
+  });
+  // rust bleed: orange-brown wash (under drums, around container corners)
+  cell(2, (x, y) => {
+    for (let k = 0; k < 30; k++) blot(g, x + range(r, -70, 70), y + range(r, -60, 60), range(r, 14, 50), 'rgba(92,48,22,A)', range(r, 0.15, 0.38));
+    for (let k = 0; k < 10; k++) blot(g, x + range(r, -40, 40), y + range(r, -40, 40), range(r, 8, 22), 'rgba(60,30,14,A)', 0.4);
+  });
+  // tyre scuff: two soft parallel arcs of rubber
+  cell(3, (x, y) => {
+    g.lineCap = 'round';
+    for (const o of [-34, 34]) for (let k = 0; k < 9; k++) {
+      g.strokeStyle = `rgba(14,14,14,${range(r, 0.05, 0.14)})`; g.lineWidth = range(r, 9, 18);
+      g.beginPath(); g.arc(x + o * 0.2, y + 260, 260 + o + range(r, -3, 3), -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45); g.stroke();
+    }
+  });
+  specks(g, r, 1400, 1.4, ['rgba(0,0,0,1)'], 0.3);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+export const stainUV = (i: number): [number, number, number, number] => {
+  const col = i % 2, row = Math.floor(i / 2);
+  return [col / 2, 1 - (row + 1) / 2, (col + 1) / 2, 1 - row / 2];
+};

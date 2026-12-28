@@ -138,14 +138,14 @@ function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand
 }
 
 /** a stack of `levels` containers; yaw 0 = length along X. Returns the collider footprint. */
-export function containerStack(k: Kit, x: number, z: number, yaw: number, ft: 20 | 40, levels: number, colors: number[], brand: number) {
+export function containerStack(k: Kit, x: number, z: number, yaw: number, ft: 20 | 40, levels: number, colors: number[], brand: number, y0 = 0) {
   const L = clen(ft);
   for (let lv = 0; lv < levels; lv++) {
     const j = lv ? 1 : 0;
-    const P = M(x + j * range(k.rng, -0.05, 0.05), lv * CH, z + j * range(k.rng, -0.05, 0.05), yaw + j * range(k.rng, -0.008, 0.008));
+    const P = M(x + j * range(k.rng, -0.05, 0.05), y0 + lv * CH, z + j * range(k.rng, -0.05, 0.05), yaw + j * range(k.rng, -0.008, 0.008));
     containerBody(k, P, L, colors[lv % colors.length], brand + lv);
   }
-  return footprint(k, x, z, L + 0.08, CW + 0.08, 0, levels * CH, yaw, 'container');
+  return footprint(k, x, z, L + 0.08, CW + 0.08, y0, levels * CH, yaw, 'container');
 }
 
 // ---------------------------------------------------------------- crates, pallets

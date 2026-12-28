@@ -37,6 +37,12 @@ export async function loadTextures(onProgress?: (f: number) => void) {
   return Object.fromEntries(sets) as Record<TexKey, PBRSet>;
 }
 
+/** register a texture loaded elsewhere (glTF props) so tier changes update its anisotropy */
+export function trackTexture(t: THREE.Texture) {
+  if (all.includes(t)) return;
+  t.anisotropy = aniso; t.needsUpdate = true; all.push(t);
+}
+
 /** anisotropic filtering per quality tier (grazing-angle ground detail is the main win) */
 export function setAnisotropy(n: number) {
   aniso = n;

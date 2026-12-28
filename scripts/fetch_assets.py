@@ -31,6 +31,29 @@ TEX = [
     ('metal', 'acg', 'Metal032', 1024, 1024, True, 'galvanised poles, rails, ladders'),
 ]
 HDRI = [('sky', 'kloofendal_48d_partly_cloudy_puresky', '2k')]
+# Poly Haven CC0 models (1k glTF). Raw files land in /tmp/v3dl/raw/models/<id>/; scripts/optimize_models.mjs
+# then simplifies + Draco-compresses them into public/assets/models/. key, asset id, use
+MODELS = [
+    ('barrier', 'concrete_road_barrier', 'checkered jersey barriers on the truck lane'),
+    ('barrier2', 'concrete_road_barrier_02', 'plain jersey barriers, gate chicane'),
+    ('ibc', 'industrial_pastic_container', 'IBC totes (1 m crouch cover)'),
+    ('barrel1', 'Barrel_01', 'steel drums'),
+    ('barrel2', 'Barrel_02', 'steel drums'),
+    ('barrel3', 'barrel_03', 'steel drums'),
+    ('crate1', 'wooden_crate_01', 'wooden crates'),
+    ('crate2', 'wooden_crate_02', 'wooden crates'),
+    ('carton', 'cardboard_box_01', 'carton clutter on pallets'),
+    ('cement', 'cement_bag', 'cement bag stacks'),
+    ('flood', 'flood_lights', 'flood-light heads on yard masts'),
+    ('pipes', 'modular_industrial_pipes_01', 'pipe runs along the warehouse + tank farm'),
+    ('ubox1', 'utility_box_01', 'electrical cabinets'),
+    ('ubox2', 'utility_box_02', 'electrical cabinets'),
+    ('aircon', 'exterior_aircon_unit', 'condenser units by the guard booth / warehouse'),
+    ('hydrant', 'fire_hydrant', 'fire hydrants'),
+    ('tyre', 'old_tyre', 'tyre piles'),
+    ('trash', 'metal_trash_can', 'bins'),
+    ('propane', 'propane_tank', 'gas bottles'),
+]
 
 
 def get(url, dest):
@@ -107,7 +130,32 @@ def ambientcg(key, aid, res, arm_res, tint):
     return 1.0, f'https://ambientcg.com/view?id={aid}', 'ambientCG (Lennart Demes)'
 
 
+def fetch_models():
+    """download each model's 1k glTF + bin + textures, keeping the relative layout the .gltf expects"""
+    rows = []
+    for key, aid, use in MODELS:
+        files = jget(f'https://api.polyhaven.com/files/{aid}')
+        info = jget(f'https://api.polyhaven.com/info/{aid}')
+        g = files['gltf']['1k']['gltf']
+        d = os.path.join(RAW, 'models', aid)
+        get(g['url'], os.path.join(d, f'{aid}.gltf'))
+        for rel, f in g['include'].items():
+            rel = os.path.normpath(rel)
+            if rel.startswith('..') or os.path.isabs(rel):
+                raise ValueError(f'unsafe include path {rel}')
+            get(f['url'], os.path.join(d, rel))
+        authors = ', '.join(info.get('authors', {}).keys())
+        rows.append(f'| `models/{key}.glb` (+ `_lod1`) | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | https://polyhaven.com/a/{aid} | {use} |')
+        print('model', key, aid, file=sys.stderr)
+    with open('/tmp/v3dl/model_rows.md', 'w') as f:
+        f.write('\n'.join(rows) + '\n')
+    with open('/tmp/v3dl/models.json', 'w') as f:
+        json.dump([[k, a] for k, a, _ in MODELS], f)
+
+
 def main():
+    if '--models' in sys.argv:
+        return fetch_models()
     os.makedirs(OUT_TEX, exist_ok=True)
     os.makedirs(OUT_HDR, exist_ok=True)
     manifest, rows = {'tex': {}, 'hdri': {}}, []
