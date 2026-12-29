@@ -15,7 +15,9 @@ import man from './v8_manifest.json';
 
 const BASE = import.meta.env.BASE_URL + 'assets/models/v8/';
 const HP = 60;
-const LOD_D = [22, 55];
+const LOD_D = [30, 75];
+/** heavy recon class: the 1.2 m scan model flown at 1.9x (2.4 m span) so it reads at lane distance */
+export const DRONE_SCALE = 1.9;
 
 /** sun rim shared by drones (main sets direction + colour once) */
 export const SUN_RIM = { dir: { value: new THREE.Vector3(1, 0.2, 0) }, color: { value: new THREE.Color(1, 0.7, 0.45) } };
@@ -63,6 +65,31 @@ type Drone = {
 };
 type Lod = { body: THREE.InstancedMesh[]; rotor: THREE.InstancedMesh; blur: THREE.InstancedMesh };
 
+/** soft radial glow sprite (white, alpha falls off smoothly) */
+function glowTexture() {
+  const S = 64, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d')!, gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.18, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+/** red scan cone: additive, fades along its length and toward its rim (reads as a beam scattering in the dust) */
+const BEAM_VS = `varying float vV; varying float vRim;
+void main() {
+  vV = uv.y;
+  vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec3 n = normalize(mat3(modelMatrix * instanceMatrix) * normal);
+  vRim = abs(dot(n, normalize(cameraPosition - w.xyz)));
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const BEAM_FS = `uniform vec3 uC; varying float vV; varying float vRim;
+void main() {
+  float a = pow(vV, 2.2) * smoothstep(0.0, 0.6, vRim) * 0.16;
+  gl_FragColor = vec4(uC * a, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
 /** patrol loops (x, y, z): sky lanes over the north + south lanes, a figure around the warehouse roof, two out over the canyon */
 const LOOPS: [number, number, number][][] = [
   [[-26, 9, -12], [-6, 10.5, -15], [14, 9, -12], [26, 8.5, -18], [6, 11, -22], [-18, 10, -20]],
@@ -78,9 +105,12 @@ export class DroneFleet {
   private drones: Drone[] = [];
   private lods: Lod[] = [];
   private rotorPos = man.drone.rotorPos.map(p => new THREE.Vector3(p[0], p[1], p[2]));
-  private _m = new THREE.Matrix4(); private _r = new THREE.Matrix4(); private _q = new THREE.Quaternion(); private _e = new THREE.Euler(0, 0, 0, 'YXZ');
+  private _m = new THREE.Matrix4(); private _r = new THREE.Matrix4(); private _r2 = new THREE.Matrix4(); private _q = new THREE.Quaternion(); private _e = new THREE.Euler(0, 0, 0, 'YXZ');
   private _v = new THREE.Vector3(); private _s = new THREE.Vector3(1, 1, 1); private _c = new THREE.Color(); private _t = new THREE.Vector3();
   private spin = 0;
+  private eyeLocal = new THREE.Vector3(0, -0.12, 0.3);
+  private eyes!: THREE.Points; private halos!: THREE.Points; private beams!: THREE.InstancedMesh;
+  private pins = new Map<number, { p: THREE.Vector3; yaw: number }>();
   tris = 0;
   ready = false;
   /** called when the local player downs a drone */
@@ -124,7 +154,20 @@ export class DroneFleet {
       const blur = new THREE.InstancedMesh(blurGeo, blurMat, n * 4); blur.count = 0; blur.instanceMatrix.setUsage(THREE.DynamicDrawUsage); blur.renderOrder = 2;
       this.root.add(blur);
       this.lods.push({ body, rotor: rotor!, blur });
+      if (li === 0) sc.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && (m.material as THREE.Material).name === 'lens') { const b = bake(m); b.computeBoundingBox(); b.boundingBox!.getCenter(this.eyeLocal); } });
     }
+    // red eye: hot core + wide halo sprites (no fog: the glow is the light itself, the dust around it does the scattering)
+    const glow = glowTexture();
+    const pts = (size: number, c: number, op: number) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      const p = new THREE.Points(g, new THREE.PointsMaterial({ map: glow, size, color: c, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, sizeAttenuation: true }));
+      p.frustumCulled = false; p.renderOrder = 5; this.root.add(p); return p;
+    };
+    this.eyes = pts(0.55, 0xff3a1c, 1); this.halos = pts(3.2, 0xff2a10, 0.45);
+    const cone = new THREE.CylinderGeometry(0.02, 1.9, 13, 20, 1, true); cone.translate(0, -6.5, 0); cone.rotateX(-(Math.PI / 2 - 0.62)); // -Y → forward-down (local +Z is the flight direction)
+    this.beams = new THREE.InstancedMesh(cone, new THREE.ShaderMaterial({ vertexShader: BEAM_VS, fragmentShader: BEAM_FS, uniforms: { uC: { value: new THREE.Color(1.0, 0.16, 0.06) } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), n);
+    this.beams.count = 0; this.beams.frustumCulled = false; this.beams.renderOrder = 4; this.root.add(this.beams);
     this.tris = man.drone.tris[files[0]];
     this.ready = true;
   }
@@ -132,7 +175,7 @@ export class DroneFleet {
   /** ray vs drone spheres; returns the nearest hit within maxD */
   raycast(o: THREE.Vector3, d: THREE.Vector3, maxD: number): { i: number; t: number } | null {
     let best: { i: number; t: number } | null = null;
-    const R = man.drone.radius;
+    const R = man.drone.radius * DRONE_SCALE;
     this.drones.forEach((dr, i) => {
       if (dr.state !== 'fly') return;
       const ox = o.x - dr.pos.x, oy = o.y - dr.pos.y, oz = o.z - dr.pos.z;
@@ -166,11 +209,14 @@ export class DroneFleet {
   get alive() { return this.drones.filter(d => d.state === 'fly').length; }
   /** QA: position of drone i */
   pos(i: number) { return this.drones[i]?.pos.clone(); }
+  /** QA: hold drone i at a fixed point / heading (null releases it back to its loop) */
+  pin(i: number, p: [number, number, number] | null, yaw = 0) { if (p) this.pins.set(i, { p: new THREE.Vector3(...p), yaw }); else this.pins.delete(i); }
 
   update(dt: number, cam: THREE.Vector3) {
     if (!this.ready) return;
     this.spin += dt * 62;
     const counts = [0, 0, 0], rc = [0, 0, 0];
+    let ne = 0; const ep = this.eyes.geometry.attributes.position as THREE.BufferAttribute, hp = this.halos.geometry.attributes.position as THREE.BufferAttribute;
     for (const d of this.drones) {
       if (d.state === 'fly') {
         d.u = (d.u + (d.speed * dt) / d.len) % 1;
@@ -182,6 +228,8 @@ export class DroneFleet {
         d.bank += (THREE.MathUtils.clamp(-turn * 9, -0.45, 0.45) - d.bank) * Math.min(1, dt * 3);
         d.pitch += (0.12 + Math.sin(d.phase + performance.now() * 0.0009) * 0.03 - d.pitch) * Math.min(1, dt * 2);
         d.pos.y += Math.sin(d.phase + performance.now() * 0.0017) * 0.18;
+        const pin = this.pins.get(this.drones.indexOf(d));
+        if (pin) { d.pos.copy(pin.p); d.pos.y += Math.sin(d.phase + performance.now() * 0.0017) * 0.06; d.yaw = pin.yaw; d.bank = 0; }
         this._e.set(d.pitch, d.yaw, d.bank, 'YXZ');
       } else if (d.state === 'fall') {
         d.t += dt; d.vel.y -= 9.8 * dt; d.pos.addScaledVector(d.vel, dt);
@@ -200,7 +248,14 @@ export class DroneFleet {
       d.lod = l;
       const L = this.lods[l], j = counts[l]++;
       this._q.setFromEuler(this._e);
+      this._s.setScalar(DRONE_SCALE);
       this._m.compose(d.pos, this._q, this._s);
+      if (d.state === 'fly') {
+        this._v.copy(this.eyeLocal).applyMatrix4(this._m);
+        ep.setXYZ(ne, this._v.x, this._v.y, this._v.z); hp.setXYZ(ne, this._v.x, this._v.y, this._v.z);
+        this._r.copy(this._m).multiply(this._r2.makeTranslation(this.eyeLocal.x, this.eyeLocal.y, this.eyeLocal.z)).multiply(this._r2.makeScale(1 / DRONE_SCALE, 1 / DRONE_SCALE, 1 / DRONE_SCALE));
+        this.beams.setMatrixAt(ne, this._r); ne++;
+      }
       const f = d.flash, burnt = d.state === 'fall' ? 0.35 : 1;
       this._c.setRGB(burnt + f * 4, burnt + f * 3, burnt + f * 2.2);
       for (const im of L.body) { im.setMatrixAt(j, this._m); im.setColorAt(j, this._c); }
@@ -216,6 +271,8 @@ export class DroneFleet {
         L.blur.setMatrixAt(ri, this._r.premultiply(this._m));
       }
     }
+    this.eyes.geometry.setDrawRange(0, ne); this.halos.geometry.setDrawRange(0, ne); ep.needsUpdate = true; hp.needsUpdate = true;
+    this.beams.count = ne; this.beams.instanceMatrix.needsUpdate = true;
     this.lods.forEach((L, l) => {
       for (const im of L.body) { im.count = counts[l]; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; if (counts[l]) im.computeBoundingSphere(); }
       L.rotor.count = rc[l]; L.rotor.instanceMatrix.needsUpdate = true; if (rc[l]) L.rotor.computeBoundingSphere();

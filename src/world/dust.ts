@@ -11,7 +11,7 @@ import * as THREE from 'three';
 const MOTE_VS = /* glsl */ `
 attribute vec4 aSeed;
 uniform float uTime; uniform vec3 uCam; uniform vec3 uBox; uniform vec3 uWind; uniform vec3 uSun;
-varying float vA; varying vec3 vCol; varying vec2 vUv;
+varying float vA; varying vec3 vCol; varying vec2 vUv; varying float vPuff;
 uniform vec3 uSunC; uniform vec3 uAmb;
 void main() {
   vUv = uv;
@@ -22,7 +22,10 @@ void main() {
   rel.xz = mod(rel.xz + uBox.xz * 0.5, uBox.xz) - uBox.xz * 0.5;   // wrap around the camera horizontally
   vec3 wp = vec3(uCam.x + rel.x, p0.y + drift.y, uCam.z + rel.z);
   vec4 mv = viewMatrix * vec4(wp, 1.0);
-  float size = mix(0.035, 0.11, fract(aSeed.w * 3.1)) * (1.0 + big * 2.5);
+  // ~9 % of the ground band are slow haze puffs (2-5 m soft sprites): the visible 'volume' between the motes
+  float puff = step(0.91, fract(aSeed.w * 5.3)) * step(p0.y, 1.4);
+  float size = mix(0.05, 0.15, fract(aSeed.w * 3.1)) * (1.0 + big * 2.5);
+  size = mix(size, mix(2.2, 5.0, fract(aSeed.w * 17.1)), puff);
   mv.xy += position.xy * size;
   gl_Position = projectionMatrix * mv;
   vec3 V = normalize(wp - cameraPosition);
@@ -30,13 +33,15 @@ void main() {
   float phase = 0.25 + 2.4 * pow(max(mu, 0.0), 6.0) + 0.6 * pow(max(mu, 0.0), 2.0);  // Henyey-Greenstein-ish forward lobe
   vCol = uSunC * phase + uAmb;
   float dist = -mv.z;
-  vA = smoothstep(0.4, 2.5, dist) * (1.0 - smoothstep(26.0, 34.0, dist)) * mix(0.55, 0.3, big);
+  vA = smoothstep(0.4, 2.5, dist) * (1.0 - smoothstep(26.0, 34.0, dist)) * mix(0.75, 0.35, big);
+  vA = mix(vA, 0.075 * smoothstep(1.5, 6.0, dist) * (1.0 - smoothstep(24.0, 34.0, dist)), puff);
+  vPuff = puff;
 }`;
 const MOTE_FS = /* glsl */ `
-varying float vA; varying vec3 vCol; varying vec2 vUv;
+varying float vA; varying vec3 vCol; varying vec2 vUv; varying float vPuff;
 void main() {
   float r = length(vUv - 0.5) * 2.0;
-  float a = (1.0 - smoothstep(0.0, 1.0, r)) * vA;
+  float a = mix(1.0 - smoothstep(0.0, 1.0, r), pow(max(1.0 - r, 0.0), 2.0), vPuff) * vA;
   if (a < 0.004) discard;
   gl_FragColor = vec4(vCol * a, a);
   #include <tonemapping_fragment>
@@ -92,7 +97,7 @@ export class Atmosphere {
     this.u = {
       uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(56, 22, 56) },
       uWind: { value: new THREE.Vector3(0.55, 0.02, 0.22) }, uSun: { value: sunDir.clone().normalize() },
-      uSunC: { value: sunColor.clone().multiplyScalar(0.16) }, uAmb: { value: new THREE.Color(0.05, 0.045, 0.04) },
+      uSunC: { value: sunColor.clone().multiplyScalar(0.3) }, uAmb: { value: new THREE.Color(0.075, 0.062, 0.05) },
     };
     this.motes = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: MOTE_VS, fragmentShader: MOTE_FS, uniforms: this.u, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
     this.motes.frustumCulled = false; this.motes.renderOrder = 1;

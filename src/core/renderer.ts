@@ -52,6 +52,8 @@ export class Gfx {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = GRADE.exposure;
     r.outputColorSpace = THREE.SRGBColorSpace;
+    // frame-wide stats: shadow + scene + post passes all count toward the draw-call budget (reset once per frame)
+    r.info.autoReset = false;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     document.body.appendChild(r.domElement);
@@ -116,6 +118,7 @@ export class Gfx {
   }
 
   render() {
+    this.renderer.info.reset();
     if (this.usePost) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }

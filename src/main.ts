@@ -9,7 +9,9 @@ import { water as waterMat } from './world/weather';
 import { loadSky } from './world/env';
 import * as P from './world/props';
 import { Props } from './world/models';
-import { buildDockyard, MAP_HX, MAP_HZ } from './world/map_dockyard';
+import { buildDockyard, MAP_HX, MAP_HZ, DIMS } from './world/map_dockyard';
+import { measureHaze, installHaze, makeSkyDome } from './world/sky';
+import { installInteriorAO, bakeContactAO, applyContactAO, groundDetail } from './world/shade';
 import { loadGear, viewGun, Soldiers, Body, GunKey, Team, RIFLE_FIST } from './world/gear';
 import { WEAPONS, WHEEL_ORDER, MODE_LABEL, clsOf, falloff, loadLoadout, saveLoadout, type Weapon } from './world/arsenal';
 import { ArsenalUI, mountLoadout } from './ui/arsenal_ui';
@@ -42,11 +44,19 @@ const [tex,skyInfo,gear,decals]=await Promise.all([
   loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null),
   loadGear([WEAPONS[loadout0.primary].gear,WEAPONS[loadout0.secondary].gear]),loadDecals()]);
 const sunOff=new THREE.Vector3(55,62,35);
+// the M4 is the reference rifle: bake its edge data + swap its PBR materials before any viewmodel clones it
+if(gear.guns.m4)prepRifle(gear.guns.m4,undefined,!isTouchDevice).catch(e=>console.warn('rifle',e));
 if(skyInfo){
-  // sun follows the HDRI's sun; haze takes the HDRI's horizon colour so distant geometry melts into the sky
-  sunOff.copy(skyInfo.sunDir).multiplyScalar(90);
-  scene.environmentIntensity=0.98; scene.backgroundIntensity=1;
-  (scene.fog as THREE.Fog).color.copy(skyInfo.horizon);
+  // sun azimuth = the HDRI's sun (6° up in qwantani_sunset). The light itself is lifted to 21° so lanes are not one long
+  // shadow and the 2-4 k shadow map is not stretched at grazing angles; the sky keeps the real low sun.
+  const az=Math.atan2(skyInfo.sunDir.z,skyInfo.sunDir.x),el=Math.max(Math.asin(skyInfo.sunDir.y),THREE.MathUtils.degToRad(21));
+  sunOff.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az)).multiplyScalar(90);
+  // sky dome at a controlled exposure + direction-dependent haze, both measured from the HDRI horizon band
+  const hz=measureHaze(skyInfo.texture,skyInfo.sunDir);installHaze(hz);
+  scene.background=null;scene.add(makeSkyDome(skyInfo.texture,hz));
+  scene.environmentIntensity=0.78;
+  (scene.fog as THREE.Fog).color.copy(hz.away);(scene.fog as THREE.Fog).near=15;(scene.fog as THREE.Fog).far=420;
+  (window as any).__sky={sun:skyInfo.sunDir.toArray(),away:hz.away.toArray(),sunHaze:hz.sun.toArray()};
 }else{
   const sky=new THREE.Mesh(new THREE.SphereGeometry(380,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
   vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -56,19 +66,22 @@ if(skyInfo){
   const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
 }
 // warm dry-yard grade (no desert HDRI could be fetched this session): dust-warm haze, slightly lower fog start, amber sun
-if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xe9b98c),0.55);(scene.fog as THREE.Fog).near=45;(scene.fog as THREE.Fog).far=190;}
-const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffc387:0xfff1de,3.35); sun.position.copy(sunOff); sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,far:220});
-sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.03; scene.add(sun,sun.target);
+if(MAP==='industrial')installInteriorAO(DIMS.whX/2,DIMS.whZ/2,DIMS.whH,3,DIMS.door[0]/2);
+// golden-hour sun: amber (HDRI sun texel ratio, desaturated toward white so albedo still reads); PCF soft (three r188
+// removed PCFSoftShadowMap; PCFShadowMap + radius is its replacement). Tight 80 m box following the player.
+const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffd3a2:0xfff1de,3.35); sun.position.copy(sunOff); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-40,right:40,top:40,bottom:-40,near:1,far:200});
+sun.shadow.bias=-0.00025; sun.shadow.normalBias=0.04; sun.shadow.radius=2.5; scene.add(sun,sun.target);
 // pure-sky HDRIs have a dark lower hemisphere and there is no GI: a warm hemisphere fill stands in for sunlit-concrete bounce
-scene.add(new THREE.HemisphereLight(MAP==='industrial'?0xd9e6f5:0xc4d8ec,MAP==='industrial'?0xcfa878:0xa89c8a,skyInfo?0.95:0.95));
+// cool sky fill from above / warm sand bounce from below (shadows go cool, bounce-lit undersides go warm)
+scene.add(new THREE.HemisphereLight(MAP==='industrial'?0xa9bdd8:0xc4d8ec,MAP==='industrial'?0xc09466:0xa89c8a,MAP==='industrial'?0.62:0.95));
 const maxAniso=renderer.capabilities.getMaxAnisotropy();
 gfx.onTier(t=>{sun.castShadow=!(isTouchDevice&&t===0);sun.shadow.mapSize.setScalar((isTouchDevice?[512,1024,2048]:[1024,2048,4096])[t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}
   setAnisotropy(Math.min(maxAniso,(isTouchDevice?[2,4,8]:[4,8,16])[t]));});
 // world build
 const BX=MAP==='industrial'?MAP_HX:46,BZ=MAP==='industrial'?MAP_HZ:34; // playable half-extents (wall centres)
 const col=new CollisionWorld(); col.bounds={minX:-BX,maxX:BX,minZ:-BZ,maxZ:BZ};
-const mats=makeMats(tex,decals); if(MAP==='industrial')mats.ground.color.set(0xf0d2a2); const batch=new Batcher();
+const mats=makeMats(tex,decals); if(MAP==='industrial')mats.ground.color.set(0xe4d0b0); const batch=new Batcher();
 // sand-dusted yard slabs: the worn-concrete PBR set tinted toward dry sand (ambientCG Ground080 sand could not be downloaded)
 const kit:P.Kit={b:batch,m:mats,col,rng:mulberry32(1337)};
 const minimapShapes:{x:number;z:number;sx:number;sz:number;c:string}[]=[];
@@ -366,8 +379,17 @@ const sunDirN=sunOff.clone().normalize();SUN_RIM.dir.value.copy(sunDirN);
 const atmo=new Atmosphere(scene,sunDirN,sun.color);
 const drones=new DroneFleet(scene,isTouchDevice?3:6,fx,()=>0);
 if(MAP==='industrial'){
-  applyWear(mats.container as THREE.MeshStandardMaterial,{mode:'box',key:'container',width:0.1,freq:9,edge:0.7,flat:0.08,bare:0x8a6a50,metal:1,dust:0.5,scuff:0.3,dustScale:6});
-  prepRifle(gear.guns.m4??new THREE.Object3D()).catch(()=>{});
+  applyWear(mats.container as THREE.MeshStandardMaterial,{mode:'box',key:'container',width:0.1,freq:9,edge:0.7,flat:0.08,bare:0x8a6a50,metal:1,dust:0.5,scuff:0.3,dustScale:6,streak:0.9,grime:0.8});
+  // baked contact occlusion from every ground-standing collider, on every map material
+  const cao=bakeContactAO(col.boxes,BX+6,BZ+6);
+  for(const m of Object.values(mats))applyContactAO(m as THREE.Material,cao);
+  // damp patches only where water plausibly collects: under the two yard hydrants and the hall's downpipes
+  groundDetail(mats.ground,tex.crackRock,[[-36,8.9],[36,8.9],[12.8,8.8],[-12.8,-8.8]]);
+  // sun shafts through the sun-side doors and the roof opening (the sun is east-south-east)
+  const hxw=DIMS.whX/2,hzw=DIMS.whZ/2,dh=DIMS.door[1];
+  atmo.shaft(new THREE.Vector3(hxw,dh/2,0),DIMS.door[0],dh,15,sunDirN,1.1);
+  atmo.shaft(new THREE.Vector3(0,dh/2,hzw),DIMS.door[0],dh,15,sunDirN,1.1);
+  atmo.shaft(new THREE.Vector3(0,DIMS.whH,0),6,6,20,sunDirN,0.8);
   gfx.onTier(t=>atmo.setCount([350,900,2000][t]));
   buildCanyon(scene,tex.crackRock,MAP_HX,MAP_HZ,isTouchDevice||gfx.tier===0,isTouchDevice?250:700).catch(e=>console.warn('canyon',e));
   drones.load(isTouchDevice||gfx.tier===0).catch(e=>console.warn('drones',e));
@@ -617,7 +639,8 @@ $('load').textContent='Ready';$('loadr').textContent=triCount.toLocaleString()+'
 declare const __BUILD_ID__:string;
 // QA hooks
 (window as any).__qa={start:()=>{me.name='QA';begin();},shoot,
-  drone:(i:number)=>drones.pos(i)?.toArray(),droneAlive:()=>drones.alive,droneTris:()=>drones.tris,
+  vmMats:()=>{const o:string[]=[];viewmodel.traverse(m=>{const x=m as THREE.Mesh;if(x.isMesh){const mt=x.material as THREE.MeshStandardMaterial;o.push(`${x.name}|${mt.type}|${mt.name}|${mt.color?.getHexString()}|edist:${!!x.geometry.attributes._edist}`);}});return o;},
+  drone:(i:number)=>drones.pos(i)?.toArray(),dronePin:(i:number,p:[number,number,number]|null,yaw=0)=>drones.pin(i,p,yaw),droneAlive:()=>drones.alive,droneTris:()=>drones.tris,
   net:()=>({mode,isHost,netStatus,myPing:myPing()??null,me:{id:me.id,team:me.team,pos:me.pos.toArray(),hp:me.hp,k:me.k,d:me.d},others:[...others.values()].map(e=>({id:e.id,name:e.name,team:e.team,pos:e.pos.toArray(),hp:e.hp,ping:e.ping??null})),bots:bots.map(b=>({id:b.id,hp:b.hp,pos:b.pos.toArray()})),pingHud:document.getElementById('ping')?.textContent}),
   view:(x:number,z:number,yaw:number,p=0)=>{qaFreeze=true;me.pos.set(x,0,z);me.yaw=yaw;pitch=p;bots.forEach(b=>b.pos.set(0,-50,0));},
   live:()=>{qaFreeze=false;qaCamOv=null;},

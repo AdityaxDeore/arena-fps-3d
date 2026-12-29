@@ -28,6 +28,10 @@ export type WearOpts = {
   scuff?: number;
   /** world-space scale for dust clumps */
   dustScale?: number;
+  /** vertical rust streaks running down from rails / seams on vertical faces (0…1) */
+  streak?: number;
+  /** darker splash-back grime band in the first ~0.9 m above the ground (0…1) */
+  grime?: number;
   /** stable program cache key */
   key: string;
 };
@@ -49,6 +53,7 @@ export function injectWear(s: THREE.WebGLProgramParametersWithUniforms, o: WearO
     wrBare: { value: bare }, wrDustC: { value: DUST },
     wrP: { value: new THREE.Vector4(o.freq ?? 14, o.width ?? 0.05, o.edge ?? 1, o.flat ?? 0.15) },
     wrQ: { value: new THREE.Vector4(o.metal ?? 1, o.dust ?? 0.6, o.scuff ?? 0.5, o.dustScale ?? 1.6) },
+    wrS: { value: new THREE.Vector2(o.streak ?? 0, o.grime ?? 0) },
   });
   const box = o.mode === 'box', curv = o.mode === 'tri';
   s.vertexShader = (box ? 'attribute vec4 edge;\nvarying vec4 vWrEdge;\n' : curv ? 'attribute vec3 _edist;\nvarying vec3 vWrTri;\n' : '')
@@ -64,7 +69,7 @@ export function injectWear(s: THREE.WebGLProgramParametersWithUniforms, o: WearO
     ${box ? 'vWrEdge = edge;' : curv ? 'vWrTri = _edist;' : ''}
   }`);
   s.fragmentShader = (box ? 'varying vec4 vWrEdge;\n' : curv ? 'varying vec3 vWrTri;\n' : '')
-    + 'uniform vec3 wrBare, wrDustC;\nuniform vec4 wrP, wrQ;\nvarying vec3 vWrP;\nvarying vec3 vWrW;\nvarying vec3 vWrN;\n' + WEAR_NOISE
+    + 'uniform vec3 wrBare, wrDustC;\nuniform vec4 wrP, wrQ;\nuniform vec2 wrS;\nvarying vec3 vWrP;\nvarying vec3 vWrW;\nvarying vec3 vWrN;\n' + WEAR_NOISE
     + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   float wrEdgeF = 0.0;
   ${box ? `float wrD = min(min(vWrEdge.x, vWrEdge.z - vWrEdge.x), min(vWrEdge.y, vWrEdge.w - vWrEdge.y));
@@ -84,13 +89,23 @@ export function injectWear(s: THREE.WebGLProgramParametersWithUniforms, o: WearO
   diffuseColor.rgb = mix(diffuseColor.rgb, wrDustC * (0.85 + 0.3 * wrC2), wrDust * (1.0 - wrWear * 0.6));
   float wrSide = 1.0 - abs(wrNn.y);
   float wrScuff = wrSide * (1.0 - smoothstep(0.08, 0.55, vWrW.y)) * smoothstep(0.35, 0.7, wrN3(vWrW * vec3(9.0, 2.0, 9.0))) * wrQ.z;
-  diffuseColor.rgb *= 1.0 - 0.35 * wrScuff;`)
+  diffuseColor.rgb *= 1.0 - 0.35 * wrScuff;
+  // rust streaks: long thin runs (high frequency across the face, low along gravity), longest under the top rail
+  float wrH2 = vWrW.x + vWrW.z;
+  float wrSt = wrSide * smoothstep(0.58, 0.86, wrN(vec2(wrH2 * 4.3, vWrW.y * 0.28 + wrN(vec2(wrH2 * 0.9, 1.7)) * 1.5)))
+             * smoothstep(0.35, 0.65, wrN(vec2(wrH2 * 0.55, 9.1))) * wrS.x;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.085, 0.035) * (0.8 + 0.4 * wrC2), wrSt * 0.7 * (1.0 - wrWear));
+  // splash-back grime from the yard: dusty-dark band at the base, ragged top edge
+  float wrG = (1.0 - smoothstep(0.15, 0.95 + 0.35 * wrC, vWrW.y)) * wrS.y;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.56, 0.48) + wrDustC * 0.12, wrG);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   roughnessFactor = mix(roughnessFactor, mix(0.75, 0.34, wrQ.x), wrWear);
-  roughnessFactor = mix(roughnessFactor, 0.96, wrDust);`)
+  roughnessFactor = mix(roughnessFactor, 0.96, wrDust);
+  roughnessFactor = mix(roughnessFactor, 0.9, max(wrSt, wrG) * 0.8);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor = mix(metalnessFactor, wrQ.x, wrWear);
-  metalnessFactor = mix(metalnessFactor, 0.0, wrDust);`);
+  metalnessFactor = mix(metalnessFactor, 0.0, wrDust);
+  metalnessFactor = mix(metalnessFactor, 0.0, wrSt * 0.7);`);
 }
 
 /** add the wear layer to a material, keeping any onBeforeCompile already installed */
