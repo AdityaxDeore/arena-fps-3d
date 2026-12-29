@@ -42,8 +42,9 @@ button.alt{background:#26324a}.small{font-size:13px;opacity:.75}
 <div id="menu"><div class="card"><h1>STRIKE PROTOCOL</h1>
 <p>Team deathmatch on the symmetrical Dockyard arena (or suburb Larkspur). Host a room code, friends join same code — real WebRTC. Team deathmatch: you + 2 bots (blue) vs 3 bots (red), first team to 30 kills. Bots pathfind and fight.</p>
 <input id="name" value="ADITYA" maxlength="12"/><input id="room" value="ARENA1" maxlength="10"/>
-<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="weaponsel"><option value="0">1 · M4 CARBINE</option><option value="1">2 · AWM SNIPER</option><option value="2">3 · P90 SMG</option><option value="3">4 · M249 LMG</option><option value="4">5 · FLAMETHROWER</option><option value="5">6 · PX-9 PISTOL</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="high">HIGH</option><option value="med">MED</option><option value="low">LOW</option></select><br/>
+<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="high">HIGH</option><option value="med">MED</option><option value="low">LOW</option></select><br/>
+<div id="loadout-host"></div>
 <button id="host">HOST ROOM</button><button id="join" class="alt">JOIN ROOM</button><button id="solo" class="alt">SOLO vs BOTS</button><button id="open-settings" class="alt">SETTINGS</button><button id="menu-fs" class="alt">FULLSCREEN</button>
-<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · 1–6 weapons · Tab scoreboard<br/> <span id="load">0%</span></p>
+<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · hold Q weapon wheel · 1–0 quick slots · wheel cycles · Tab scoreboard<br/> <span id="load">0%</span></p>
 <p class="small" id="status"></p></div></div>
 <script type="module" src="/src/main.ts"></script></body></html>

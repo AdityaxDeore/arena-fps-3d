@@ -9,24 +9,33 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { trackTexture, type PBRSet } from './assets';
 
 const BASE = import.meta.env.BASE_URL + 'assets/gear/';
-export type GunKey = 'pistol' | 'sniper' | 'm4' | 'p90' | 'm249' | 'flame';
+export type GunKey = 'pistol' | 'sniper' | 'm4' | 'p90' | 'm249' | 'flame' | 'ak47' | 'scar' | 'aug' | 'm416' | 'kar98' | 'dragunov' | 'mp5' | 'uzi' | 'vector' | 'mg3' | 's686' | 'aa12' | 'deagle' | 'launcher';
 /** the first-person arms were baked for two grips only; every rifle-class gun reuses the rifle arms, re-seated by its fist offset */
 export type ArmsKey = 'pistol' | 'sniper';
-export type Gear = { guns: Record<GunKey, THREE.Object3D>; arms: Record<ArmsKey, THREE.Object3D>; soldier: THREE.Object3D; clips: THREE.AnimationClip[] };
+export type Gear = { guns: Partial<Record<GunKey, THREE.Object3D>>; /** streams a gun GLB on first use (cached) */ loadGun: (k: GunKey) => Promise<THREE.Object3D>; arms: Record<ArmsKey, THREE.Object3D>; soldier: THREE.Object3D; clips: THREE.AnimationClip[] };
 
 const meshes = (o: THREE.Object3D) => { const out: THREE.Mesh[] = []; o.traverse(c => { if ((c as THREE.Mesh).isMesh) out.push(c as THREE.Mesh); }); return out; };
 const matsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
 
-export async function loadGear(onProgress?: (f: number) => void): Promise<Gear> {
+/** soldier + arms + the always-needed guns (the AWM is the bots' carried rifle) load upfront together with the loadout picks;
+ *  every other gun streams on first equip / wheel hover and is cached */
+export async function loadGear(extra: GunKey[] = [], onProgress?: (f: number) => void): Promise<Gear> {
   const draco = new DRACOLoader();
   const mgr = new THREE.LoadingManager();
   if (onProgress) mgr.onProgress = (_u, n, total) => onProgress(n / total);
   const loader = new GLTFLoader(mgr).setDRACOLoader(draco);
-  const [pistol, sniper, soldier, armsP, armsS, m4, p90, m249, flame] = await Promise.all(['pistol', 'sniper', 'soldier', 'arms_pistol', 'arms_sniper', 'm4', 'p90', 'm249', 'flame'].map(k => loader.loadAsync(BASE + k + '.glb')));
-  draco.dispose();
-  for (const g of [pistol, sniper, soldier, m4, p90, m249, flame]) for (const m of meshes(g.scene)) for (const mat of matsOf(m))
-    for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (t) trackTexture(t);
-  return { guns: { pistol: pistol.scene, sniper: sniper.scene, m4: m4.scene, p90: p90.scene, m249: m249.scene, flame: flame.scene }, arms: { pistol: armsP.scene, sniper: armsS.scene }, soldier: soldier.scene, clips: soldier.animations };
+  const guns: Partial<Record<GunKey, THREE.Object3D>> = {}, pending = new Map<GunKey, Promise<THREE.Object3D>>();
+  const track = (g: THREE.Object3D) => { for (const m of meshes(g)) for (const mat of matsOf(m)) for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (t) trackTexture(t); };
+  const loadGun = (k: GunKey) => {
+    if (guns[k]) return Promise.resolve(guns[k]!);
+    let p = pending.get(k);
+    if (!p) { p = loader.loadAsync(BASE + k + '.glb').then(g => { track(g.scene); guns[k] = g.scene; return g.scene; }); pending.set(k, p); }
+    return p;
+  };
+  const start = [...new Set<GunKey>(['pistol', 'sniper', 'm4', ...extra])];
+  const [soldier, armsP, armsS] = await Promise.all([loader.loadAsync(BASE + 'soldier.glb'), loader.loadAsync(BASE + 'arms_pistol.glb'), loader.loadAsync(BASE + 'arms_sniper.glb'), ...start.map(loadGun)]);
+  track(soldier.scene);
+  return { guns, loadGun, arms: { pistol: armsP.scene, sniper: armsS.scene }, soldier: soldier.scene, clips: soldier.animations };
 }
 
 /**
@@ -64,6 +73,8 @@ export class Body {
 
   /** runs after the mixer each frame (arm IK onto the carried rifle) */
   rig: ((alive: boolean) => void) | null = null;
+  /** team rim intensity (1 alive → 0 dead) */
+  rimU: { value: number } | null = null;
 
   constructor(readonly root: THREE.Group, private mixer: THREE.AnimationMixer, clips: THREE.AnimationClip[]) {
     for (const c of clips) this.actions.set(c.name.split('|').pop()!, mixer.clipAction(c));
@@ -114,6 +125,7 @@ export class Body {
       if (next !== this.want) { this.want = next; this.wantT = 0; } else this.wantT += dt;
       if (this.curName === 'Death' || this.wantT > 0.12) this.play(next);
     }
+    if (this.rimU) this.rimU.value += ((alive ? 1 : 0) - this.rimU.value) * Math.min(1, dt * 6);
     this.mixer.update(dt);
     this.rig?.(alive);
   }
@@ -159,15 +171,27 @@ function twoBoneIK(upper: THREE.Object3D, lower: THREE.Object3D, wrist: THREE.Ob
   return a.addScaledVector(dir, d).distanceTo(_tp);
 }
 
-/** team accent: armbands baked as a per-vertex mask, so the team colour sits on the sleeve itself */
-function accentShader(m: THREE.MeshStandardMaterial, team: THREE.Color) {
+/** soldier material patch: armband accent (per-vertex mask) + a fresnel team rim added to the emissive term.
+ *  The rim hugs silhouette edges (power 3), grows ~60 % toward 40 m for readability, stays well under the bloom threshold,
+ *  lives in the material (zero extra passes / draw calls) and is depth-tested like any mesh, so it never shows through walls. */
+const RIM: Record<'hostile' | 'friendly', { color: number; k: number }> = {
+  hostile: { color: 0xff3a22, k: 0.5 },
+  friendly: { color: 0x3a82ff, k: 0.5 },
+};
+function soldierShader(m: THREE.MeshStandardMaterial, accent: THREE.Color | null, team: Team, rimU: { value: number }) {
+  const rim = RIM[team], rc = new THREE.Color(rim.color);
   m.onBeforeCompile = s => {
-    s.uniforms.uTeam = { value: team };
+    s.uniforms.uTeam = { value: accent ?? new THREE.Color(0) };
+    s.uniforms.uRimC = { value: rc }; s.uniforms.uRimK = { value: rim.k }; s.uniforms.uRimOn = rimU;
     s.vertexShader = 'attribute float accent;\nvarying float vAccent;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAccent = accent;');
-    s.fragmentShader = 'uniform vec3 uTeam;\nvarying float vAccent;\n' + s.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, uTeam, smoothstep(0.35, 0.65, vAccent));');
+    s.fragmentShader = 'uniform vec3 uTeam, uRimC;\nuniform float uRimK, uRimOn;\nvarying float vAccent;\n' + s.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + (accent ? 'diffuseColor.rgb = mix(diffuseColor.rgb, uTeam, smoothstep(0.35, 0.65, vAccent));' : ''))
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { float fr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);
+        float far = 1.0 + 0.6 * smoothstep(8.0, 40.0, length(vViewPosition));
+        totalEmissiveRadiance += uRimC * fr * uRimK * far * uRimOn; }`);
   };
-  m.customProgramCacheKey = () => 'soldier-accent';
+  m.customProgramCacheKey = () => 'soldier-rim' + (accent ? '-accent' : '');
 }
 
 export type Team = 'hostile' | 'friendly';
@@ -296,8 +320,8 @@ export class Soldiers {
     const u = UNIFORM[team];
     const detail = (d: ReturnType<typeof tiled>, n: number) => { if (d) { m!.normalMap = d.normalMap; m!.normalScale.setScalar(n); m!.roughnessMap = d.roughnessMap; } };
     m.metalness = 0;
-    if (src.name === 'Swat') { m.color.set(u.cloth); m.roughness = 1; detail(this.cloth, 0.7); accentShader(m, new THREE.Color(u.accent)); }
-    else if (src.name === 'Swat_Black') { m.color.set(u.gear); m.roughness = 0.95; detail(this.leather, 0.6); accentShader(m, new THREE.Color(u.accent)); }
+    if (src.name === 'Swat') { m.color.set(u.cloth); m.roughness = 1; detail(this.cloth, 0.7); m.userData.accent = u.accent; }
+    else if (src.name === 'Swat_Black') { m.color.set(u.gear); m.roughness = 0.95; detail(this.leather, 0.6); m.userData.accent = u.accent; }
     else if (src.name === 'Skin') { m.roughness = 0.62; m.color.multiplyScalar(0.92); }
     else if (src.name === 'Visor') { m.color.set(0x0b0d10); m.roughness = 0.12; m.metalness = 0.4; }
     m.needsUpdate = true;
@@ -306,17 +330,21 @@ export class Soldiers {
   }
 
   spawn(team: Team): Body {
+    const rimU = { value: 1 };
     const root = cloneSkinned(this.template) as THREE.Group;
     for (const m of meshes(root)) {
-      m.material = Array.isArray(m.material) ? m.material.map(x => this.material(x as THREE.MeshStandardMaterial, team)) : this.material(m.material as THREE.MeshStandardMaterial, team);
+      // per-body clone: the rim fades per body on death; programs are shared through the cache key
+      const mk = (x: THREE.Material) => { const b = this.material(x as THREE.MeshStandardMaterial, team), c = b.clone(); soldierShader(c, b.userData.accent !== undefined ? new THREE.Color(b.userData.accent) : null, team, rimU); return c; };
+      m.material = Array.isArray(m.material) ? m.material.map(mk) : mk(m.material);
       m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
     }
     const B = (n: string) => this.bone(root, n);
-    const rifle = this.gear.guns.sniper.clone(true);
+    const rifle = this.gear.guns.sniper!.clone(true);
     rifle.matrixAutoUpdate = false; rifle.matrix.copy(this.rifleChest);
     rifle.traverse(o => { o.castShadow = true; });
     B('Chest').add(rifle);
     const body = new Body(root, new THREE.AnimationMixer(root), this.gear.clips);
+    body.rimU = rimU;
     const arm = { R: [B('UpperArmR'), B('LowerArmR'), B('WristR')], L: [B('UpperArmL'), B('LowerArmL'), B('WristL')] };
     const base = new Map<THREE.Object3D, THREE.Vector3>();
     for (const s of ['R', 'L'] as const) for (const b of arm[s].slice(1)) base.set(b, b.position.clone());

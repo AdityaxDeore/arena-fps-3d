@@ -49,7 +49,7 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
   P.stencil(k, flat(-27, 3.2, PI / 2), 3.4, 'KEEP CLEAR', 0xf2d13c); P.stencil(k, flat(27, -3.2, -PI / 2), 3.4, 'KEEP CLEAR', 0xf2d13c);
 
   // ------------------------------------------------------------ perimeter: precast wall with panel joints (reads as the arena boundary)
-  const wallC = 0xd8d4cc;
+  const wallC = 0xdcccae;
   B(92, 3.2, 0.4, 0, 1.6, -34, mats.wallPanel, wallC); B(92, 0.12, 0.5, 0, 3.26, -34, mats.concrete, 0xbab6ae);
   B(92, 3.2, 0.4, 0, 1.6, 34, mats.wallPanel, wallC); B(92, 0.12, 0.5, 0, 3.26, 34, mats.concrete, 0xbab6ae);
   for (const s of [-1, 1]) { B(0.4, 3.2, 68, s * 46, 1.6, 0, mats.wallPanel, wallC); B(0.5, 0.12, 68, s * 46, 3.26, 0, mats.concrete, 0xbab6ae); }
@@ -111,21 +111,21 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
 
   // ------------------------------------------------------------ CENTRE: warehouse (28 × 20 × 6.2), 4 doors, roof + 2 gantries
   {
-    const cl = mats.cladding, wc = 0xc4c8cc, hi = 0xdfe3e6, DW = 3;
+    const cl = mats.cladding, wc = 0xcdc3ae, hi = 0xdfe3e6, DW = 3;
     // concrete floor slab
-    B(2 * HX - WT, 0.04, 2 * HZ - WT, 0, 0.02, 0, mats.concrete, 0xb4b0a8);
+    B(2 * HX - WT, 0.04, 2 * HZ - WT, 0, 0.02, 0, mats.concrete, 0xbfae90);
     for (const t of [-1, 1]) {
       // north/south faces (door x −3…3) and west/east faces (door z −3…3)
       for (const [a, b2] of [[-HX - WT / 2, -DW], [DW, HX + WT / 2]] as const) {
         blk(a, b2, t * HZ - WT / 2, t * HZ + WT / 2, 0, HH, cl, wc, 'wall', '#8a929a');
         B(b2 - a - 0.2, HH - 0.6, 0.03, (a + b2) / 2, 0.6 + (HH - 0.6) / 2, t * (HZ - WT / 2 - 0.02), mats.liner, hi);
       }
-      blk(-DW, DW, t * HZ - WT / 2, t * HZ + WT / 2, 4.2, HH, cl, 0xa8b0b6, 'wall');
+      blk(-DW, DW, t * HZ - WT / 2, t * HZ + WT / 2, 4.2, HH, cl, 0xb5ab94, 'wall');
       for (const [a, b2] of [[-HZ - WT / 2, -DW], [DW, HZ + WT / 2]] as const) {
         blk(t * HX - WT / 2, t * HX + WT / 2, a, b2, 0, HH, cl, wc, 'wall', '#8a929a');
         B(0.03, HH - 0.6, b2 - a - 0.2, t * (HX - WT / 2 - 0.02), 0.6 + (HH - 0.6) / 2, (a + b2) / 2, mats.liner, hi);
       }
-      blk(t * HX - WT / 2, t * HX + WT / 2, -DW, DW, 4.2, HH, cl, 0xa8b0b6, 'wall');
+      blk(t * HX - WT / 2, t * HX + WT / 2, -DW, DW, 4.2, HH, cl, 0xb5ab94, 'wall');
       // door frames: painted jamb posts + hazard-hatch kick strips
       for (const e of [-1, 1]) { B(0.3, 4.2, 0.4, e * DW, 2.1, t * HZ, mats.paint, 0x4e5a66); B(0.4, 4.2, 0.3, t * HX, 2.1, e * DW, mats.paint, 0x4e5a66); }
       B(2 * DW, 0.5, 0.42, 0, 4.0, t * HZ, mats.paint, t < 0 ? BLUE : RED); B(0.42, 0.5, 2 * DW, t * HX, 4.0, 0, mats.paint, t < 0 ? BLUE : RED);
@@ -135,7 +135,7 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     // concrete plinth band
     for (const t of [-1, 1]) { B(2 * HX + 0.8, 0.9, 0.12, 0, 0.45, t * (HZ + 0.22), mats.concrete, 0xb4b0a8); B(0.12, 0.9, 2 * HZ + 0.4, t * (HX + 0.22), 0.45, 0, mats.concrete, 0xb4b0a8); }
     // roof slab with a 6 × 6 m open section over the centre
-    const roofC = 0x9ea6ac, RT = 0.3, RX = HX + 0.2, RZ = HZ + 0.2, HOLE = 3;
+    const roofC = 0xa89f8c, RT = 0.3, RX = HX + 0.2, RZ = HZ + 0.2, HOLE = 3;
     const rp = (x0: number, x1: number, z0: number, z1: number) => { blk(x0, x1, z0, z1, HH - RT + 0.0, HH, cl, roofC, 'roof'); B(x1 - x0 - 0.1, 0.03, z1 - z0 - 0.1, (x0 + x1) / 2, HH - RT - 0.02, (z0 + z1) / 2, mats.liner, hi); };
     rp(-RX, RX, -RZ, -HOLE); rp(-RX, RX, HOLE, RZ); rp(-RX, -HOLE, -HOLE, HOLE); rp(HOLE, RX, -HOLE, HOLE);
     // kerb round the opening (visual) so it reads as a skylight well
@@ -149,7 +149,7 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     }
     // roof furniture: AC units + a hatch block break the flat roof into fighting positions
     putSolid('aircon', -9, -5.5, 0, 'aircon', HH); putSolid('aircon', 9, -5.5, 0, 'aircon', HH);
-    for (const sx of [-1, 1]) { blk(sx * 8 - 1.2, sx * 8 + 1.2, 4.6, 6.4, HH, HH + 1.5, cl, 0xa8b0b6, 'hatch'); B(2.6, 0.08, 2.0, sx * 8, HH + 1.54, 5.5, mats.concrete, 0x8a8680); }
+    for (const sx of [-1, 1]) { blk(sx * 8 - 1.2, sx * 8 + 1.2, 4.6, 6.4, HH, HH + 1.5, cl, 0xb5ab94, 'hatch'); B(2.6, 0.08, 2.0, sx * 8, HH + 1.54, 5.5, mats.concrete, 0x8a8680); }
     for (const sx of [-1, 1]) putSolid('crate1', sx * 11.5, 0.5, 0.2 * sx, 'crate', HH);
     // stair flights up to the roof on the outside of both long faces (4 total, two per face)
     for (const t of [-1, 1]) for (const sx of [-1, 1]) {
@@ -232,10 +232,10 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     // ---- NORTH LANE: container yard (1–2 high, a doorless run-through, ramps to tops, offset cover breaks the long line)
     cont(s, -28, -16.4, 0, 40, 2, [0x1f6fb2, 0xc23a22], 0);
     cont(s, -12.5, -17.2, 0, 20, 1, [0xe07a1e], 1);
-    cont(s, -30, -29.2, 0, 40, 1, [0x2e8a4a], 2);
+    cont(s, -30, -29.2, 0, 40, 1, [0x3f7f4a], 2);
     cont(s, -16, -27.4, PI / 2, 20, 1, [0xc23a22], 3);
-    cont(s, -21, -22.4, PI / 2, 20, 1, [0x2a8a9a], 0);
-    cont(s, -8, -27.8, 0.04, 20, 2, [0x7a3a8a, 0x6b6f74], 1);
+    cont(s, -21, -22.4, PI / 2, 20, 1, [0x1f8f9a], 0);
+    cont(s, -8, -27.8, 0.04, 20, 2, [0xd9a21b, 0x8c4a2a], 1);
     if (s > 0) tunnelBox(-37.5, -17.5, PI / 2, 0xb04a2a); else tunnelBox(37.5, -17.5, PI / 2, 0x2a6a9a);
     // ramps up to container tops (rise 2.59): from the lane onto the 1-high boxes
     stairs(X(-18.8), -17.2, s * 1, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp'); // up onto the 20 ft box at x −12.5 (top y 2.59)
@@ -276,7 +276,7 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     }
     bagWall(-24, 14.2, -24, 18.4); bagWall(-24, 18.4, -26.2, 18.4, 3); bagWall(-35, 26.6, -31, 26.6); bagWall(-9, 17.4, -5.4, 17.4); bagWall(-5.4, 17.4, -5.4, 19.8, 3);
     crate(-28.8, 29.6, 0.2); crate(-13.8, 29.5, -0.1); crate(-9, 24.5, 0.3); crate(-24, 12.4, -0.1); cratePile(X(-14.6), 16.4);
-    cont(s, -34, 30.6, 0, 20, 1, [0x6b6f74], 3); stairs(X(-27.7), 30.6, -s, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp');
+    cont(s, -34, 30.6, 0, 20, 1, [0x2a5f8f], 3); stairs(X(-27.7), 30.6, -s, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp');
     cont(s, -12.5, 24.8, PI / 2, 20, 1, [0x1f6fb2], 0);
     barrelPallet(X(-17.4), 31, 0.2); barrelPallet(X(-6.5), 30.5, -0.2); tyrePile(X(-27), 32.2); tyrePile(X(-13), 14.2); cementPallet(X(-3), 27.6, 0, 6); barrelPallet(X(-31), 12.8, 0.4);
     P.jersey(k, X(-20), 15.2, 0); P.jersey(k, X(-10), 21.2, PI / 2); lowWall(X(-3.6), 14.2, 3.4, 0);

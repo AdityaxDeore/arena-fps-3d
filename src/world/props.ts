@@ -93,11 +93,11 @@ export const CW = 2.438, CH = 2.591;
 export const clen = (ft: 20 | 40) => (ft === 40 ? 12.192 : 6.058);
 
 /** in-service container paint: the map's saturated "brand" colours knocked back to sun-faded, grimy values
- *  (≈ −45 % saturation, −18 % value; matches photo refs of working yards rather than new boxes) */
+ *  (≈ −10 % saturation, −8 % value: sun-faded but still alive; matches photo refs of working yards rather than new boxes) */
 export function faded(c: THREE.ColorRepresentation) {
   const col = new THREE.Color(c), hsl = { h: 0, s: 0, l: 0 };
   col.getHSL(hsl);
-  return col.setHSL(hsl.h, hsl.s * 0.55, hsl.l * 0.82);
+  return col.setHSL(hsl.h, Math.min(1, hsl.s * 0.9), hsl.l * 0.92);
 }
 
 function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand: number) {

@@ -11,6 +11,9 @@ import * as P from './world/props';
 import { Props } from './world/models';
 import { buildDockyard } from './world/map_dockyard';
 import { loadGear, viewGun, Soldiers, Body, GunKey, Team, RIFLE_FIST } from './world/gear';
+import { WEAPONS, WHEEL_ORDER, MODE_LABEL, clsOf, falloff, loadLoadout, saveLoadout, type Weapon } from './world/arsenal';
+import { ArsenalUI, mountLoadout } from './ui/arsenal_ui';
+import { beep, gunShot, gunSfx } from './core/audio';
 import { FlameJet, FLAME_RANGE, FLAME_CONE } from './world/flame';
 import { mulberry32 } from './core/rng';
 import { TouchUI } from './ui/touch';
@@ -24,15 +27,16 @@ const camera=new THREE.PerspectiveCamera(74,1,0.03,500);
 const gfx=new Gfx(scene,camera); const renderer=gfx.renderer;
 // CC0 HDRI sky (background + PMREM IBL) and PBR texture sets load together; procedural dome only if the HDRI fails
 // CC0 hero gear (Poly Haven weapons + Quaternius soldier) loads alongside; it is required, there is no procedural fallback
+const loadout0=loadLoadout();
 const [tex,skyInfo,gear,decals]=await Promise.all([
   loadTextures(f=>{$('load').textContent='loading '+Math.round(f*100)+'%';}),
   loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null),
-  loadGear(),loadDecals()]);
+  loadGear([WEAPONS[loadout0.primary].gear,WEAPONS[loadout0.secondary].gear]),loadDecals()]);
 const sunOff=new THREE.Vector3(55,62,35);
 if(skyInfo){
   // sun follows the HDRI's sun; haze takes the HDRI's horizon colour so distant geometry melts into the sky
   sunOff.copy(skyInfo.sunDir).multiplyScalar(90);
-  scene.environmentIntensity=0.8; scene.backgroundIntensity=1;
+  scene.environmentIntensity=0.98; scene.backgroundIntensity=1;
   (scene.fog as THREE.Fog).color.copy(skyInfo.horizon);
 }else{
   const sky=new THREE.Mesh(new THREE.SphereGeometry(380,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
@@ -43,18 +47,18 @@ if(skyInfo){
   const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
 }
 // warm dry-yard grade (no desert HDRI could be fetched this session): dust-warm haze, slightly lower fog start, amber sun
-if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xdcc7a2),0.55);(scene.fog as THREE.Fog).near=55;(scene.fog as THREE.Fog).far=210;}
-const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffe0b0:0xfff1de,3.0); sun.position.copy(sunOff); sun.castShadow=true;
+if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xe6c68f),0.6);(scene.fog as THREE.Fog).near=55;(scene.fog as THREE.Fog).far=210;}
+const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffd9a0:0xfff1de,3.35); sun.position.copy(sunOff); sun.castShadow=true;
 sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,far:220});
 sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.03; scene.add(sun,sun.target);
 // pure-sky HDRIs have a dark lower hemisphere and there is no GI: a warm hemisphere fill stands in for sunlit-concrete bounce
-scene.add(new THREE.HemisphereLight(MAP==='industrial'?0xd6dde6:0xc4d8ec,MAP==='industrial'?0xc2a67c:0xa89c8a,skyInfo?0.55:0.75));
+scene.add(new THREE.HemisphereLight(MAP==='industrial'?0xd9e6f5:0xc4d8ec,MAP==='industrial'?0xcfa878:0xa89c8a,skyInfo?0.95:0.95));
 const maxAniso=renderer.capabilities.getMaxAnisotropy();
 gfx.onTier(t=>{sun.castShadow=!(isTouchDevice&&t===0);sun.shadow.mapSize.setScalar((isTouchDevice?[512,1024,2048]:[1024,2048,4096])[t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}
   setAnisotropy(Math.min(maxAniso,(isTouchDevice?[2,4,8]:[4,8,16])[t]));});
 // world build
 const col=new CollisionWorld(); col.bounds={minX:-46,maxX:46,minZ:-34,maxZ:34};
-const mats=makeMats(tex,decals); const batch=new Batcher();
+const mats=makeMats(tex,decals); if(MAP==='industrial')mats.ground.color.set(0xf0d2a2); const batch=new Batcher();
 // sand-dusted yard slabs: the worn-concrete PBR set tinted toward dry sand (ambientCG Ground080 sand could not be downloaded)
 const kit:P.Kit={b:batch,m:mats,col,rng:mulberry32(1337)};
 const minimapShapes:{x:number;z:number;sx:number;sz:number;c:string}[]=[];
@@ -153,38 +157,35 @@ function makeBody(name:string,team:TeamId){
   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:team!=='A'}));
   sp.scale.set(1.7,0.32,1);sp.position.y=2.15;body.root.add(sp);scene.add(body.root);return body;
 }
-// weapons: real CC0 Poly Haven models in camera space (first-person arms arrive with the primary weapons, PLAN_V4 chunk 3)
-// hold = camera-space position of the sight line; sightDrop = sight line below the model's top edge
-// M4 / P90 / M249 are Quaternius Ultimate Gun Pack meshes (CC0) prepped in blender/prep_weapons.py; the flamethrower is original Blender work.
-// Their fist sits at the model origin; the rifle arms are re-seated onto it (gear.ts viewGun().fist).
-type Weapon={name:string;gear:GunKey;dmg:number;rate:number;mag:number;reload:number;spread:number;zoom:number;auto:boolean;hold:[number,number,number];sightDrop:number;scope?:boolean;
-  recoil:number;move:number;snd:[number,number,OscillatorType,number,number];flame?:boolean};
+// weapons: 20-gun arsenal (src/world/arsenal.ts). Fist sits at each model's origin; the rifle/pistol arms are re-seated onto it.
 const RIFLE_HOLD:[number,number,number]=[0.13,-0.1,0.02],PISTOL_HOLD:[number,number,number]=[0.125,-0.105,-0.34];
-const WEAPONS:Weapon[]=[
- {name:'M4 CARBINE',gear:'m4',dmg:0.85,rate:0.08,mag:30,reload:2.0,spread:0.011,zoom:1.5,auto:true,hold:RIFLE_HOLD,sightDrop:0.012,recoil:0.3,move:1,snd:[170,.12,'sawtooth',.16,-110]},
- {name:'AWM SNIPER',gear:'sniper',dmg:3.4,rate:1.4,mag:5,reload:2.8,spread:0.0012,zoom:3.6,auto:false,hold:RIFLE_HOLD,sightDrop:0.03,scope:true,recoil:0.9,move:0.85,snd:[95,.3,'sawtooth',.26,-60]},
- {name:'P90 SMG',gear:'p90',dmg:0.55,rate:0.067,mag:50,reload:2.2,spread:0.018,zoom:1.3,auto:true,hold:RIFLE_HOLD,sightDrop:0.01,recoil:0.16,move:1.08,snd:[260,.08,'square',.1,-170]},
- {name:'M249 LMG',gear:'m249',dmg:0.75,rate:0.085,mag:100,reload:5.0,spread:0.024,zoom:1.25,auto:true,hold:RIFLE_HOLD,sightDrop:0.02,recoil:0.22,move:0.82,snd:[120,.14,'sawtooth',.2,-80]},
- {name:'FLAMETHROWER',gear:'flame',dmg:0,rate:0.05,mag:100,reload:3.0,spread:0,zoom:1.1,auto:true,hold:RIFLE_HOLD,sightDrop:0.02,recoil:0,move:0.9,snd:[90,.14,'sawtooth',.05,-20],flame:true},
- {name:'PX-9 PISTOL',gear:'pistol',dmg:0.7,rate:0.085,mag:20,reload:1.25,spread:0.016,zoom:1.3,auto:true,hold:PISTOL_HOLD,sightDrop:0.004,recoil:0.32,move:1.04,snd:[150,.13,'sawtooth',.18,-100]}];
-let wi=0;const W=()=>WEAPONS[wi];
+let wi=loadout0.primary;const W=()=>WEAPONS[wi];
 const ammoOf=WEAPONS.map(w=>w.mag);
 const viewmodel=new THREE.Group();camera.add(viewmodel);scene.add(camera);
 let flashLight=new THREE.PointLight(0xffb060,0,9);
 // viewmodel placement: gun lower-right; ADS moves the viewmodel by −hold so the sight line sits on the crosshair
 const VM={x:0,y:0,z:0,sight:0};
+/** camera-space fist of the reference gun per hand class (M4 for rifles, Glock for pistols): every other gun is shifted so its fist lands in the same spot */
+const fistRef:{rifle?:THREE.Vector3;pistol?:THREE.Vector3}={};
 function buildViewmodel(){
-  viewmodel.clear();const w=W();
-  const g=viewGun(gear.guns[w.gear],w.sightDrop,w.gear==='sniper'?RIFLE_FIST:[0,0,0]);
-  [VM.x,VM.y,VM.z]=w.hold;
+  viewmodel.clear();const w=W(),src=gear.guns[w.gear];if(!src)return;
+  const own=w.gear==='sniper'||w.gear==='m4'||w.gear==='pistol';
+  const g=viewGun(src,w.sightDrop,w.gear==='sniper'?RIFLE_FIST:[0,0,0]);
+  const hold=(w.pistol?PISTOL_HOLD:RIFLE_HOLD).slice() as [number,number,number];
+  const slot=w.pistol?'pistol':'rifle';
+  if(w.gear==='m4'||w.gear==='pistol')fistRef[slot]=g.fist.clone();
+  const ref=fistRef[slot]??(slot==='rifle'&&gear.guns.m4?viewGun(gear.guns.m4,0.012,[0,0,0]).fist:undefined);
+  if(!own&&ref&&w.gear!=='sniper'){hold[1]+=ref.y-g.fist.y;hold[2]+=ref.z-g.fist.z;}
+  [VM.x,VM.y,VM.z]=hold;
   g.obj.position.set(VM.x,VM.y,VM.z);g.obj.rotation.set(0.012,-0.02,0);viewmodel.add(g.obj);
   // gloved CC0 first-person arms, posed onto this gun's grip + support points in Blender (blender/prep_arms.py)
-  const armsKey=w.gear==='pistol'?'pistol':'sniper';
-  const ref=viewGun(gear.guns.sniper,0.03,RIFLE_FIST).fist;
-  viewmodel.add(soldiers.arms(armsKey,w.gear==='pistol'||w.gear==='sniper'?undefined:g.fist.clone().sub(ref)));
+  const armsKey=w.pistol?'pistol':'sniper';
+  const rr=viewGun(gear.guns.sniper!,0.03,RIFLE_FIST).fist;
+  viewmodel.add(soldiers.arms(armsKey,w.pistol||w.gear==='sniper'?undefined:g.fist.clone().sub(rr)));
   flashLight.position.set(VM.x,VM.y+0.01,VM.z-g.length-0.05);viewmodel.add(flashLight);
-  $('weapon').textContent=w.name;
+  hudWeapon();
 }
+function hudWeapon(){const w=W();$('weapon').innerHTML=w.name+' <span style="opacity:.65;font-size:.75em;letter-spacing:1px">'+clsOf(w.cls).label+' · '+MODE_LABEL[w.mode]+'</span>';}
 // entities
 type Ent={id:string;name:string;team:TeamId;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;body?:Body;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number;
   route?:[number,number][];routeI?:number;rbest?:number;stuck?:number;target?:Ent;seen?:boolean;tgtT?:number;burn?:number;burnAcc?:number;burner?:string};
@@ -224,10 +225,7 @@ function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
   }
   return [b.clone()];
 }
-// audio
-let AC:AudioContext|null=null;
-const beep=(f:number,d:number,t:OscillatorType,g=0.12,sl=0)=>{try{AC??=new AudioContext();const o=AC.createOscillator(),gn=AC.createGain();o.type=t;o.frequency.value=f;if(sl)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+sl),AC.currentTime+d);gn.gain.setValueAtTime(g,AC.currentTime);gn.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(gn).connect(AC.destination);o.start();o.stop(AC.currentTime+d);}catch{}};
-const sShoot=()=>{beep(150,.13,'sawtooth',.18,-100);beep(850,.04,'square',.05,-550);};
+// audio: src/core/audio.ts (shared context, synthesized guns)
 // net
 let peer:Peer|null=null,isHost=false,conns=new Map<string,DataConnection>(),hostConn:DataConnection|null=null,mode='menu',netStatus='solo';
 const send=(m:Msg)=>{if(isHost)conns.forEach(c=>c.open&&c.send(m));else hostConn?.open&&hostConn.send(m);};
@@ -268,28 +266,44 @@ function startNet(host:boolean,code:string){
 }
 // gameplay
 let touchUI:TouchUI|null=null,touchSprint=false,crouch=false,eyeH=1.62;
-let pitch=0,vy=0,ammo=WEAPONS[0].mag,reloading=0,ads=false,firing=false,fireT=0,recoil=0,bob=0;
+let pitch=0,vy=0,ammo=WEAPONS[loadout0.primary].mag,reloading=0,ads=false,firing=false,fireT=0,recoil=0,bob=0;
 const keys=new Set<string>();let joyVec={x:0,y:0};
 const isTouch=matchMedia('(pointer:coarse)').matches;
-/** switch slot, keeping each weapon's own magazine */
-function selectWeapon(i:number){if(i===wi||i<0||i>=WEAPONS.length)return;ammoOf[wi]=ammo;wi=i;ammo=ammoOf[wi];reloading=0;viewmodel.rotation.x=0;buildViewmodel();touchUI?.setActive(i);}
+/** loadout slots: primary, secondary, then the rest of the arsenal in master order (keys 1–9, 0) */
+const loadout=loadout0;
+const slotList=()=>[loadout.primary,loadout.secondary,...WEAPONS.map((_,i)=>i).filter(i=>i!==loadout.primary&&i!==loadout.secondary)];
+let wantWi=-1;
+/** gun GLBs stream on first use; returns once the model is cached */
+const ensureGun=(i:number)=>gear.guns[WEAPONS[i].gear]?Promise.resolve():gear.loadGun(WEAPONS[i].gear).then(()=>{});
+/** switch gun, keeping each weapon's own magazine; unloaded models show a LOADING state and equip when they arrive */
+function selectWeapon(i:number){if(i<0||i>=WEAPONS.length)return;
+  if(!gear.guns[WEAPONS[i].gear]){wantWi=i;$('weapon').textContent='LOADING '+WEAPONS[i].name+'…';ensureGun(i).then(()=>{if(wantWi===i){wantWi=-1;selectWeapon(i);}}).catch(()=>{$('weapon').textContent=W().name;});return;}
+  if(i===wi){buildViewmodelIfEmpty();return;}
+  ammoOf[wi]=ammo;wi=i;ammo=ammoOf[wi];reloading=0;viewmodel.rotation.x=0;buildViewmodel();touchUI?.setActive(i===loadout.primary?0:i===loadout.secondary?1:-1);}
+function buildViewmodelIfEmpty(){if(!viewmodel.children.length)buildViewmodel();}
+const arsenalUI=new ArsenalUI({onHover:i=>{void ensureGun(i);}});
+mountLoadout($('loadout-host'),arsenalUI,loadout,l=>{saveLoadout(l);void ensureGun(l.secondary);if(mode==='menu')selectWeapon(l.primary);touchUI?.setSlots(WEAPONS[l.primary].name,WEAPONS[l.secondary].name);});
 // Tab: full scoreboard grouped by team
 const sb=document.createElement('div');
 sb.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);min-width:420px;background:rgba(10,10,12,.82);border-radius:12px;padding:16px 22px;font-size:14px;line-height:1.8;display:none;pointer-events:none;z-index:5';
 document.body.appendChild(sb);
 addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='Tab'){e.preventDefault();sb.style.display=mode==='play'?'block':'none';}if(e.code==='KeyR')reload();
-  const slot=/^Digit[1-9]$/.test(e.code)?+e.code.slice(-1)-1:-1;
-  if(slot>=0)selectWeapon(slot);});
-addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='Tab')sb.style.display='none';});
+  if(e.code==='KeyQ'&&!e.repeat&&mode==='play'&&!arsenalUI.wheelOpen&&me.hp>0){firing=false;arsenalUI.openWheel(wi);}
+  const slot=/^Digit[0-9]$/.test(e.code)?(+e.code.slice(-1)+9)%10:-1; // 1…9 → slots 0…8, 0 → slot 9
+  if(slot>=0&&mode==='play')selectWeapon(slotList()[slot]);});
+addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='Tab')sb.style.display='none';
+  if(e.code==='KeyQ'&&arsenalUI.wheelOpen){const pick=arsenalUI.closeWheel();if(pick!==null)selectWeapon(pick);}});
+// mouse wheel cycles the arsenal in wheel order (class-grouped)
+addEventListener('wheel',e=>{if(mode!=='play'||!document.pointerLockElement||arsenalUI.wheelOpen)return;const k=WHEEL_ORDER.indexOf(wi),n=WHEEL_ORDER.length;selectWeapon(WHEEL_ORDER[(k+(e.deltaY>0?1:n-1))%n]);},{passive:true});
 // requestPointerLock returns a promise that rejects without a user gesture / right after an exit — swallow it
 function lockPointer(){try{const p=renderer.domElement.requestPointerLock() as unknown as Promise<void>|undefined;p?.catch?.(()=>{});}catch{}}
 renderer.domElement.addEventListener('click',()=>{if(mode==='play'&&!isTouch)lockPointer();});
-document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==renderer.domElement)return;
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==renderer.domElement)return;if(arsenalUI.wheelOpen){arsenalUI.moveWheel(e.movementX,e.movementY);return;}
   me.yaw-=e.movementX*0.0021*prefs.sens;pitch=THREE.MathUtils.clamp(pitch-e.movementY*0.0021*prefs.sens,-1.35,1.35);});
 addEventListener('mousedown',e=>{if(mode==='play'&&document.pointerLockElement){if(e.button===0)firing=true;if(e.button===2)ads=true;}});
 addEventListener('mouseup',e=>{if(e.button===0)firing=false;if(e.button===2)ads=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
-function reload(){if(ammo<W().mag&&!reloading&&me.hp>0){reloading=W().reload;beep(480,.09,'square',.06);}}
+function reload(){if(ammo<W().mag&&!reloading&&me.hp>0){reloading=W().reload;gunSfx.reload(W().cls,W().reload);}}
 const tracers:{l:THREE.Line;life:number}[]=[];
 function tracer(o:THREE.Vector3,dir:THREE.Vector3,color=0xffdd99,maxD=90){
   const wallD=col.raycast(o,dir,maxD);const end=o.clone().add(dir.clone().multiplyScalar(wallD));
@@ -301,8 +315,8 @@ function tracer(o:THREE.Vector3,dir:THREE.Vector3,color=0xffdd99,maxD=90){
   setTimeout(()=>{scene.remove(pts);pg.dispose();},150);
   return wallD;
 }
-function explode(p:THREE.Vector3){
-  beep(70,.5,'sawtooth',.3,-40);
+function explode(p:THREE.Vector3,hurtSelf=true,big=false){
+  if(big)gunSfx.boom(1);else beep(70,.5,'sawtooth',.3,-40);
   const n=Math.round(90*gfx.particles),a=new Float32Array(n*3),v:THREE.Vector3[]=[];
   for(let i=0;i<n;i++){a.set([p.x,p.y,p.z],i*3);v.push(new THREE.Vector3().randomDirection().multiplyScalar(3+Math.random()*7));}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(a,3));
@@ -310,34 +324,73 @@ function explode(p:THREE.Vector3){
   const t0=performance.now();const tick=()=>{const t=(performance.now()-t0)/700;if(t>1){scene.remove(pts);g.dispose();return;}
     const arr=g.attributes.position.array as Float32Array;v.forEach((vv,i)=>{arr[i*3]+=vv.x*.016;arr[i*3+1]+=(vv.y-=9*.016)*.016;arr[i*3+2]+=vv.z*.016;});
     g.attributes.position.needsUpdate=true;requestAnimationFrame(tick);};tick();
-  if(me.pos.distanceTo(p)<6)hurt(28,'');
+  if(hurtSelf&&me.pos.distanceTo(p)<6)hurt(28,'');
 }
+/** damage a destructible prop (crates/barrels); barrels chain-explode */
+function hitDestructible(d:typeof destructibles[number],amount:number){
+  d.hp-=amount;d.mesh.position.x+=(Math.random()-.5)*.05;
+  if(d.hp<=0){scene.remove(d.mesh);if(d.box){d.box.maxY=0;d.box.minY=-10;}if(d.barrel)explode(d.pos);feed(me.name+' destroyed '+(d.barrel?'barrel':'crate'));
+    setTimeout(()=>{d.hp=d.barrel?25:45;scene.add(d.mesh);if(d.box){d.box.maxY=d.barrel?.92:1.15;d.box.minY=0;}},12000);}}
+const enemiesNow=()=>[...(isHost||!peer?bots:[]),...others.values()].filter(e=>e.hp>0&&e.team!==me.team); // no friendly fire
+function showHit(dmg:number,head:boolean){beep(1250,.06,'sine',.09);$('hit').textContent=head?'HEADSHOT '+dmg:'HIT '+dmg;$('hit').style.opacity='1';setTimeout(()=>$('hit').style.opacity='0',320);}
+function applyDamage(e:Ent,dmg:number,head:boolean){if(e.bot)damageBot(e,dmg,me);else send({t:'hit',from:me.id,to:e.id,dmg,head});}
 function shoot(){
   if(reloading)return;if(ammo<=0){reload();return;}
-  ammo--;fireT=W().rate;recoil=Math.min(1,recoil+W().recoil);{const[f,d,t,g,sl]=W().snd;beep(f,d,t,g,sl);beep(850,.04,'square',.05,-550);}flashLight.intensity=22;
+  const w=W();
+  ammo--;fireT=w.rate;recoil=Math.min(1,recoil+w.recoil);if(!ads||w.jitter>0)me.yaw+=(Math.random()-.5)*w.jitter*(ads?0.4:1);
+  gunShot(w.snd,1);flashLight.intensity=w.launcher?10:22;
+  if(w.cycle)setTimeout(()=>w.cycle==='bolt'?gunSfx.bolt():gunSfx.pump(),Math.min(500,w.rate*500));
+  if(w.launcher){fireGrenade();return;}
+  const base=new THREE.Vector3();camera.getWorldDirection(base);
+  const origin=camera.position.clone(),n=w.pellets??1,sp=w.spread*(ads?(w.pellets?0.6:0.25):1);
+  const hits=new Map<Ent,{dmg:number;head:boolean}>(),targets=enemiesNow();
+  for(let k=0;k<n;k++){
+    const dir=base.clone();dir.x+=(Math.random()-.5)*sp*2;dir.y+=(Math.random()-.5)*sp*2;dir.normalize();
+    const wallD=k<3?tracer(origin.clone().add(dir.clone().multiplyScalar(1.1)),dir):col.raycast(origin,dir,90);
+    if(k===0)send({t:'shoot',id:me.id,o:origin.toArray(),dir:dir.toArray()});
+    let blocked=false;
+    for(const d of destructibles){if(d.hp<=0)continue;const to=d.pos.clone().sub(origin),dist=to.length();
+      if(dist<wallD+1&&to.normalize().dot(dir)>Math.cos(Math.atan2(0.85,dist))){hitDestructible(d,26*w.dmg);blocked=true;break;}}
+    if(blocked)continue;
+    let best:{e:Ent;dist:number;head:boolean}|null=null;
+    for(const e of targets){
+      for(const[hy,head]of[[1.66,true],[1.15,false]]as const){
+        const c=e.pos.clone();c.y+=hy;const to=c.sub(origin);const dist=to.length();
+        if(dist>wallD+0.6)continue;
+        const ang=Math.acos(THREE.MathUtils.clamp(to.normalize().dot(dir),-1,1));
+        if(ang<Math.atan2(head?0.22:0.48,dist)&&(!best||dist<best.dist))best={e,dist,head};}}
+    if(best){const dmg=Math.round(damageFor(best.head,best.dist)*w.dmg*falloff(w,best.dist)),h=hits.get(best.e);
+      hits.set(best.e,{dmg:(h?.dmg??0)+dmg,head:(h?.head??false)||best.head});}
+  }
+  for(const[e,h]of hits){showHit(h.dmg,h.head);applyDamage(e,h.dmg,h.head);}
+}
+// grenade launcher: arcing 40 mm round, bursts on contact (wall / ground / enemy proximity) or after 3.5 s; splash falls off to 0 at 5.5 m
+type Nade={m:THREE.Mesh;v:THREE.Vector3;life:number};
+const nades:Nade[]=[];
+const nadeGeo=new THREE.SphereGeometry(0.05,12,8),nadeMat=new THREE.MeshStandardMaterial({color:0x4a4a3a,roughness:0.5,metalness:0.7});
+const NADE_R=5.5,NADE_MAX=95;
+function fireGrenade(){
   const dir=new THREE.Vector3();camera.getWorldDirection(dir);
-  const sp=W().spread*(ads?0.25:1);dir.x+=(Math.random()-.5)*sp*2;dir.y+=(Math.random()-.5)*sp*2;dir.normalize();
-  const origin=camera.position.clone();
-  const wallD=tracer(origin.clone().add(dir.clone().multiplyScalar(1.1)),dir);
-  send({t:'shoot',id:me.id,o:origin.toArray(),dir:dir.toArray()});
-  // destructibles
-  for(const d of destructibles){if(d.hp<=0)continue;const to=d.pos.clone().sub(origin);const dist=to.length();
-    if(dist<wallD+1&&to.normalize().dot(dir)>Math.cos(Math.atan2(0.85,dist))){
-      d.hp-=26*W().dmg;d.mesh.position.x+=(Math.random()-.5)*.05;
-      if(d.hp<=0){scene.remove(d.mesh);if(d.box){d.box.maxY=0;d.box.minY=-10;}if(d.barrel)explode(d.pos);feed(me.name+' destroyed '+(d.barrel?'barrel':'crate'));
-        setTimeout(()=>{d.hp=d.barrel?25:45;scene.add(d.mesh);if(d.box){d.box.maxY=d.barrel?.92:1.15;d.box.minY=0;}},12000);}
-      return;}}
-  const targets=[...(isHost||!peer?bots:[]),...others.values()];
-  let best:{e:Ent;dist:number;head:boolean}|null=null;
-  for(const e of targets){if(e.hp<=0||e.team===me.team)continue; // no friendly fire
-    for(const[hy,head]of[[1.66,true],[1.15,false]]as const){
-      const c=e.pos.clone();c.y+=hy;const to=c.sub(origin);const dist=to.length();
-      if(dist>wallD+0.6)continue;
-      const ang=Math.acos(THREE.MathUtils.clamp(to.normalize().dot(dir),-1,1));
-      if(ang<Math.atan2(head?0.22:0.48,dist)&&(!best||dist<best.dist))best={e,dist,head};}}
-  if(best){const dmg=Math.round(damageFor(best.head,best.dist)*W().dmg);beep(1250,.06,'sine',.09);
-    $('hit').textContent=best.head?'HEADSHOT '+dmg:'HIT '+dmg;$('hit').style.opacity='1';setTimeout(()=>$('hit').style.opacity='0',320);
-    if(best.e.bot)damageBot(best.e,dmg,me);else send({t:'hit',from:me.id,to:best.e.id,dmg,head:best.head});}
+  const right=new THREE.Vector3().crossVectors(dir,camera.up).normalize();
+  const m=new THREE.Mesh(nadeGeo,nadeMat);m.position.copy(camera.position).addScaledVector(dir,0.9).addScaledVector(right,0.12);m.position.y-=0.1;scene.add(m);
+  nades.push({m,v:dir.clone().multiplyScalar(26).add(new THREE.Vector3(0,1.6,0)),life:3.5});
+  send({t:'shoot',id:me.id,o:camera.position.toArray(),dir:dir.toArray()});
+}
+function nadeBurst(p:THREE.Vector3){
+  explode(p,false,true);
+  for(const e of enemiesNow()){const c=e.pos.clone();c.y+=1.0;const d=c.distanceTo(p);if(d>NADE_R)continue;
+    if(d>1&&!col.los(p.clone().setY(p.y+0.3),c))continue; // walls shield splash
+    const dmg=Math.round(NADE_MAX*(1-d/NADE_R));if(dmg<4)continue;showHit(dmg,false);applyDamage(e,dmg,false);}
+  const dm=me.pos.distanceTo(p);if(dm<NADE_R*0.8)hurt(Math.round(NADE_MAX*0.35*(1-dm/(NADE_R*0.8))),'');
+  for(const d of destructibles){if(d.hp<=0)continue;const dd=d.pos.distanceTo(p);if(dd<4)hitDestructible(d,70*(1-dd/4));}
+}
+function updateNades(dt:number){
+  for(let i=nades.length-1;i>=0;i--){const n=nades[i];n.life-=dt;n.v.y-=12*dt;
+    const step=n.v.length()*dt,dir=n.v.clone().normalize(),wd=col.raycast(n.m.position,dir,step+0.05);
+    let burst=n.life<=0||wd<step||n.m.position.y+n.v.y*dt<0.06;
+    if(!burst)for(const e of enemiesNow()){const c=e.pos.clone();c.y+=1.0;if(c.distanceTo(n.m.position)<1.0){burst=true;break;}}
+    if(burst){const p=n.m.position.clone().addScaledVector(dir,Math.min(wd,step)).setY(Math.max(0.1,n.m.position.y));scene.remove(n.m);nades.splice(i,1);nadeBurst(p);}
+    else n.m.position.addScaledVector(n.v,dt);}
 }
 /** `by` gets the kill; bots respawn on their own team's side after 2.5 s */
 function damageBot(b:Ent,dmg:number,by:Ent){if(b.hp<=0)return;b.hp-=dmg;if(b.hp<=0){b.d++;by.k++;b.burn=0;registerKill(by.id,b.id);send({t:'death',victim:b.id,killer:by.id});
@@ -357,7 +410,7 @@ function fireFlame(dt:number){
   const right=new THREE.Vector3().crossVectors(dir,camera.up).normalize();
   const o=camera.position.clone().addScaledVector(dir,0.9).addScaledVector(right,0.14);o.y-=0.14;
   flame.emit(o,dir,dt);flashLight.intensity=14;
-  flameSnd-=dt;if(flameSnd<=0){flameSnd=0.1;const[f,d,t,g,sl]=W().snd;beep(f,d,t,g,sl);}
+  flameSnd-=dt;if(flameSnd<=0){flameSnd=0.1;beep(90,.14,'sawtooth',.05,-20);}
   flameNet-=dt;if(flameNet<=0){flameNet=0.12;send({t:'shoot',id:me.id,o:o.toArray(),dir:dir.toArray(),fl:true});}
   const reach=Math.min(FLAME_RANGE,col.raycast(o,dir,FLAME_RANGE));
   for(const e of[...(isHost||!peer?bots:[]),...others.values()]){if(e.hp<=0||e.team===me.team)continue;
@@ -442,7 +495,6 @@ $('join').onclick=()=>startNet(false,($('room')as HTMLInputElement).value||'AREN
 $('solo').onclick=()=>{me.name=(($('name')as HTMLInputElement).value||'PLAYER').toUpperCase();begin();};
 ($('mapsel')as HTMLSelectElement).value=MAP;
 ($('mapsel')as HTMLSelectElement).onchange=e=>{location.search='?map='+(e.target as HTMLSelectElement).value;};
-($('weaponsel')as HTMLSelectElement).onchange=e=>selectWeapon(+(e.target as HTMLSelectElement).value);
 // touch UI (phones only) + settings panel
 touchUI=isTouch?new TouchUI({
   move:(x,y,sp)=>{joyVec={x,y:-y};touchSprint=sp&&y<-0.2;},
@@ -450,8 +502,9 @@ touchUI=isTouch?new TouchUI({
   fire:d=>{firing=d;},ads:on=>{ads=on;},adsOn:()=>ads,
   jump:()=>{if(me.pos.y<=col.groundAt(me.pos,.42)+0.02)vy=5.4;},
   crouch:()=>{crouch=!crouch;document.body.dataset.crouch=crouch?'1':'0';},
-  reload:()=>reload(),cycle:()=>selectWeapon((wi+1)%WEAPONS.length),pick:i=>selectWeapon(i),
-  pause:()=>toggleSettings(true),playing:()=>mode==='play'&&$('settings').style.display!=='flex'}):null;
+  reload:()=>reload(),cycle:()=>{firing=false;arsenalUI.openPicker(wi,selectWeapon,i=>void ensureGun(i));},pick:i=>selectWeapon(i===0?loadout.primary:loadout.secondary),
+  pause:()=>toggleSettings(true),playing:()=>mode==='play'&&$('settings').style.display!=='flex'&&!arsenalUI.gridOpen}):null;
+touchUI?.setSlots(WEAPONS[loadout.primary].name,WEAPONS[loadout.secondary].name);
 const applyTouchStyle=()=>touchUI?.style(prefs.touchSize,prefs.touchOpacity);applyTouchStyle();
 function toggleSettings(on:boolean){$('settings').style.display=on?'flex':'none';if(on&&document.pointerLockElement)document.exitPointerLock();else if(!on&&mode==='play'&&!isTouch)lockPointer();}
 function setQuality(v:QualityPref){prefs.quality=v;savePrefs();gfx.auto=v==='auto';const t=prefTier(v);if(t>=0)gfx.applyTier(t);}
@@ -485,7 +538,8 @@ declare const __BUILD_ID__:string;
       while(Math.hypot(tx-p.x,tz-p.z)>1.4&&n++<900){const to=new THREE.Vector3(tx-p.x,0,tz-p.z).normalize().multiplyScalar(0.12);p.add(to);col.resolve(p,0.42,1.8);p.y=col.groundAt(p,0.42);topY=Math.max(topY,p.y);}
       if(n>=900)return{route:i,team,stuckBefore:w,at:[+p.x.toFixed(1),+p.y.toFixed(1),+p.z.toFixed(1)],want:[tx,tz]};}}
     return{route:i,ok:true,topY:+topY.toFixed(2)};}),
-  weapon:(i:number)=>{wi=THREE.MathUtils.clamp(i,0,WEAPONS.length-1);ammo=ammoOf[wi]=W().mag;buildViewmodel();return W().name;},
+  weapon:async(i:number)=>{wi=THREE.MathUtils.clamp(i,0,WEAPONS.length-1);await ensureGun(wi);ammo=ammoOf[wi]=W().mag;buildViewmodel();return W().name;},
+  count:()=>WEAPONS.length,loaded:()=>Object.keys(gear.guns),wheel:(on:boolean)=>{on?arsenalUI.openWheel(wi):arsenalUI.closeWheel();},wheelHover:(dx:number,dy:number)=>arsenalUI.moveWheel(dx,dy),grid:(on:boolean)=>{on?arsenalUI.openPicker(wi,selectWeapon):arsenalUI.closeGrid();},loadoutUI:()=>arsenalUI.openLoadout(loadout,l=>saveLoadout(l)),pick:(i:number)=>selectWeapon(i),
   /** team-deathmatch snapshot for QA: scores, per-team rosters */
   tdm:()=>({score:{...teamScore},limit:SCORE_LIMIT,me:me.team,roster:entsAll().map(e=>[e.name,e.team,e.hp>0,e.k,e.d])}),
   kill:(i:number)=>{const b=bots[i];if(b)damageBot(b,999,me);},
@@ -498,8 +552,8 @@ declare const __BUILD_ID__:string;
       b.pos.copy(p);b.yaw=Math.atan2(me.pos.x-p.x,me.pos.z-p.z);b.hp=100;return [+p.x.toFixed(2),+p.z.toFixed(2),+k.toFixed(1)];}
     return null;},
   /** gun model matrix in camera space per weapon: the `gm` input of blender/prep_arms.py */
-  vm:()=>WEAPONS.map(w=>{const g=viewGun(gear.guns[w.gear],w.sightDrop);g.obj.position.set(...w.hold);g.obj.rotation.set(0.012,-0.02,0);g.obj.updateMatrixWorld(true);return [w.gear,g.gun.matrixWorld.elements.map(n=>+n.toFixed(5))];}),
-  sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,weapon:W().name,bots:bots.length,map:MAP,tris:triCount,charTris:soldiers.tris,rig:soldiers.info,frameTris:renderer.info.render.triangles,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls,tier:gfx.tier,scale:gfx.scale,dpr:renderer.getPixelRatio(),shadow:sun.castShadow,post:gfx.usePost})};
+  vm:()=>WEAPONS.filter(w=>gear.guns[w.gear]).map(w=>{const g=viewGun(gear.guns[w.gear]!,w.sightDrop);g.obj.position.set(...(w.pistol?PISTOL_HOLD:RIFLE_HOLD));g.obj.rotation.set(0.012,-0.02,0);g.obj.updateMatrixWorld(true);return [w.gear,g.gun.matrixWorld.elements.map(n=>+n.toFixed(5))];}),
+  sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,weapon:W().name,gun:W().gear,bots:bots.length,map:MAP,tris:triCount,charTris:soldiers.tris,rig:soldiers.info,frameTris:renderer.info.render.triangles,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls,tier:gfx.tier,scale:gfx.scale,dpr:renderer.getPixelRatio(),shadow:sun.castShadow,post:gfx.usePost})};
 if(params.get('qa')){me.name='QA';begin();if(MAP==='suburb'){me.pos.set(-42,0,2.6);me.yaw=-1.4;}else me.yaw=-Math.PI/2;pitch=-0.04;}
 const _origin=new THREE.Vector3();
 let qaTop=false;let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
@@ -529,11 +583,12 @@ function loop(now:number){
     camera.position.set(me.pos.x,me.pos.y+eyeH+Math.sin(bob)*0.028,me.pos.z);
     camera.rotation.order='YXZ';camera.rotation.y=me.yaw;camera.rotation.x=pitch+recoil*0.035;
     camera.fov=THREE.MathUtils.lerp(camera.fov,ads?74/W().zoom:(sprint&&f>0?79:74),dt*10);camera.updateProjectionMatrix();
-    recoil=Math.max(0,recoil-dt*7);fireT-=dt;flashLight.intensity=Math.max(0,flashLight.intensity-dt*260);
-    viewmodel.position.set(ads?-VM.x:Math.cos(bob*0.5)*0.004,ads?-(VM.y+VM.sight):Math.sin(bob)*0.004,(ads?0.07:0)+recoil*0.05);
+    recoil=Math.max(0,recoil-dt*W().rec);fireT-=dt;flashLight.intensity=Math.max(0,flashLight.intensity-dt*260);
+    viewmodel.position.set(ads?-VM.x:Math.cos(bob*0.5)*0.004,ads?-(VM.y+VM.sight):Math.sin(bob)*0.004,(ads?0.07:0)+recoil*0.05*W().kick);
     if(reloading){reloading-=dt;viewmodel.rotation.x=Math.sin((1-reloading/W().reload)*Math.PI)*0.7;
       if(reloading<=0){ammo=W().mag;viewmodel.rotation.x=0;}}
-    if(alive&&firing){if(W().flame)fireFlame(dt);else if(fireT<=0){shoot();if(!W().auto)firing=false;}}
+    if(alive&&firing&&!arsenalUI.wheelOpen){if(W().flame)fireFlame(dt);else if(fireT<=0){shoot();if(W().mode!=='AUTO')firing=false;}}
+    updateNades(dt);
     flame.update(dt);
     for(const[id,rf]of remoteFlame){rf.t-=dt;if(rf.t<=0)remoteFlame.delete(id);else flame.emit(rf.o,rf.dir,dt);}
     tickBurn(dt);

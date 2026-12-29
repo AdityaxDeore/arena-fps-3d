@@ -17,7 +17,7 @@ export type TouchHooks = {
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const SLOTS = ['M4', 'AWM', 'P90', 'M249', 'FLAME', 'PX9'];
+const SLOTS = ['PRIMARY', 'SECONDARY'];
 const CSS = `
 #touch{position:fixed;inset:0;display:none;pointer-events:none;z-index:4;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
   --sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px)}
@@ -57,6 +57,8 @@ export class TouchUI {
   }
 
   show(on: boolean) { this.root.style.display = on ? 'block' : 'none'; }
+  /** loadout slot labels (first word of the gun name) */
+  setSlots(a: string, b: string) { [a, b].forEach((n, i) => { this.slotEls[i].innerHTML = `<span><b>${i + 1}</b>${n.split(' ')[0].slice(0, 6)}</span>`; }); }
   setActive(i: number) { this.slotEls.forEach((e, k) => e.classList.toggle('on', k === i)); }
   /** size 0.8–1.4, opacity 0.2–0.9 */
   style(size: number, opacity: number) { this.root.style.setProperty('--tsz', String(size)); this.root.style.setProperty('--top', String(opacity)); }
@@ -73,7 +75,7 @@ export class TouchUI {
     const bar = document.createElement('div'); bar.id = 't-bar'; r.appendChild(bar);
     this.btn('t-pause', '<b>≡</b>', bar);
     SLOTS.forEach((n, i) => this.slotEls.push(this.btn('t-s' + i, `<span><b>${i + 1}</b>${n}</span>`, bar)));
-    this.btn('t-cyc', '<b>⇄</b>', bar);
+    this.btn('t-cyc', '<b>▦</b>GUNS', bar);
     this.slotEls[0].classList.add('on');
     bar.querySelectorAll('.tb').forEach(e => ((e as HTMLElement).style.pointerEvents = 'auto'));
   }

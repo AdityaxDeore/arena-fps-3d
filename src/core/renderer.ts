@@ -9,6 +9,23 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { isTouchDevice, deviceTier, prefs, prefTier } from './quality';
 
+/** Warm daylight grade, applied right after tone mapping with ZERO extra passes: the direct-render path gets it through the
+ *  shared tonemapping chunk, the post path through OutputPass (same GLSL). saturation, warm highlights / cool shadows, gentle S-curve. */
+export const GRADE = { sat: 1.16, curve: 0.2, exposure: 1.08 };
+const GRADE_GLSL = `
+vec3 gradeColor( vec3 c ) {
+	float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+	c = mix( vec3( l ), c, ${GRADE.sat.toFixed(2)} );
+	float s = smoothstep( 0.0, 1.0, sqrt( l ) );
+	c *= mix( vec3( 0.965, 0.995, 1.045 ), vec3( 1.045, 1.0, 0.94 ), s );
+	vec3 d = sqrt( max( c, 0.0 ) );
+	d = mix( d, d * d * ( 3.0 - 2.0 * d ), ${GRADE.curve.toFixed(2)} );
+	return d * d;
+}
+`;
+THREE.ShaderChunk.tonemapping_pars_fragment += GRADE_GLSL;
+THREE.ShaderChunk.tonemapping_fragment = THREE.ShaderChunk.tonemapping_fragment.replace('toneMapping( gl_FragColor.rgb );', 'gradeColor( toneMapping( gl_FragColor.rgb ) );');
+
 export const TIER_NAMES = ['low', 'med', 'high'] as const;
 /** device-pixel-ratio cap per tier: phone High 1.5, Low 1.0; desktop High 2 */
 const DPR_CAP = isTouchDevice ? [1, 1.25, 1.5] : [1.25, 1.75, 2];
@@ -33,7 +50,7 @@ export class Gfx {
     // MSAA only where the direct path is used on a capable GPU; phones in Low skip it
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: !isTouchDevice || this.tier > 0, powerPreference: 'high-performance', stencil: false });
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.0;
+    r.toneMappingExposure = GRADE.exposure;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
@@ -44,7 +61,10 @@ export class Gfx {
     this.composer.addPass(this.bloom);
     this.smaa = new SMAAPass();
     this.composer.addPass(this.smaa);
-    this.composer.addPass(new OutputPass());
+    const out = new OutputPass();
+    // same grade as the direct path, inserted after the pass's own tone mapping
+    out.material.fragmentShader = out.material.fragmentShader.replace('// color space', 'gl_FragColor.rgb = gradeColor( gl_FragColor.rgb );\n\t\t\t// color space');
+    this.composer.addPass(out);
     addEventListener('resize', () => this.resize());
     const forced = prefTier(prefs.quality);
     if (forced >= 0) this.tier = forced;

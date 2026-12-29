@@ -40,3 +40,4 @@ Processed by `scripts/optimize_gear.mjs`: one variant per multi-state asset, sim
 ## Original work (not third-party)
 - `public/models/*.glb`, `blender/*`: made by the project author in Blender (v1/v2). The v3 build doesn't load them yet.
 - Procedural code-generated textures (`src/world/textures.ts`: stencil atlas, hazard hatch, paint-wear alpha) and the synthesized audio.
+| `gear/ak47/aug/deagle/dragunov/kar98/launcher/m416/mg3/mp5/s686/aa12/scar/uzi/vector.glb` | Ultimate Gun Pack base meshes + Blender signature modifications (blender/prep_arsenal.py) | Quaternius | [CC0 1.0](https://quaternius.com/) | https://quaternius.com/ | AKM/AUG/Desert Eagle/SKS/Kar98/launcher/M416/MG3/MP5K/S686/S12K/SCAR/Uzi/Vector viewmodels, lazy-loaded |
