@@ -2,6 +2,7 @@
 // Geometry UVs are in metres, so every texture repeats at 1 / (real-world tile size).
 import * as THREE from 'three';
 import manifest from './asset_manifest.json';
+import { texDiv } from '../core/quality';
 
 export type TexKey = keyof typeof manifest.tex;
 /** diffuse + OpenGL normal + ARM (R = AO, G = roughness, B = metalness) */
@@ -13,6 +14,12 @@ let aniso = 8;
 
 function load(loader: THREE.TextureLoader, file: string, srgb: boolean, tile: number) {
   return loader.loadAsync(BASE + 'tex/' + file).then(t => {
+    // low-end tier: upload half-resolution maps (a quarter of the GPU memory / bandwidth)
+    const div = texDiv(), im = t.image as HTMLImageElement;
+    if (div > 1 && im?.width > 256) {
+      const c = document.createElement('canvas'); c.width = im.width / div; c.height = im.height / div;
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height); (t as { image: unknown }).image = c;
+    }
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.setScalar(1 / tile);
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;

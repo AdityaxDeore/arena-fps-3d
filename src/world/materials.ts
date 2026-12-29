@@ -45,7 +45,7 @@ export function makeMats(tex: Record<TexKey, PBRSet>, dec: Decals) {
     /** galvanised steel: rails, ladders, poles */
     metal: std('metal', pbr('metal', { tint: true })),
     /** painted sheet: mostly dielectric so shaded interior faces still pick up sky fill */
-    cladding: std('cladding', pbr('cladding', { tint: true, metal: 0.3, ao: 0.5 })),
+    cladding: std('cladding', { ...pbr('cladding', { tint: true, metal: 0.05, ao: 0.35 }), emissive: 0x101216 }),
     /** roof/wall liner seen from inside: a faint emissive lift stands in for floor bounce (no GI, and the pure-sky HDRI is dark below) */
     liner: std('liner', { ...pbr('cladding', { tint: true, metal: 0.15, ao: 0.4 }), emissive: 0x24272a }),
     plate: std('plate', pbr('plate', { tint: true })),

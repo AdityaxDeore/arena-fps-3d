@@ -347,8 +347,8 @@ export class Soldiers {
       let mat = this.mats.get(k) as THREE.MeshStandardMaterial | undefined;
       if (!mat) {
         const d = glove ? this.leather : this.cloth;
-        mat = new THREE.MeshStandardMaterial({ name: k, color: glove ? 0x2b2824 : UNIFORM.friendly.cloth, roughness: 1, metalness: 0,
-          normalMap: d?.normalMap ?? null, roughnessMap: d?.roughnessMap ?? null, normalScale: new THREE.Vector2(0.8, 0.8) });
+        mat = new THREE.MeshStandardMaterial({ name: k, color: glove ? 0x2b2824 : UNIFORM.friendly.cloth, roughness: glove ? 0.94 : 1, metalness: 0, envMapIntensity: glove ? 0.35 : 1,
+          normalMap: d?.normalMap ?? null, roughnessMap: glove ? null : d?.roughnessMap ?? null, normalScale: new THREE.Vector2(0.8, 0.8) });
         this.mats.set(k, mat);
       }
       m.material = mat;
