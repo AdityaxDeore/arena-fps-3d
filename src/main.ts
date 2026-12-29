@@ -18,7 +18,7 @@ import { FlameJet, FLAME_RANGE, FLAME_CONE } from './world/flame';
 import { mulberry32 } from './core/rng';
 import { TouchUI } from './ui/touch';
 import { prefs, savePrefs, prefTier, isTouchDevice, QualityPref } from './core/quality';
-import { roomPeerId, validMsg, relayTargets, damageFor, Msg } from './net';
+import { roomPeerId, validMsg, relayTargets, relayable, damageFor, validDmg, PingTracker, SeqFilter, DeathDedupe, ClockSync, SnapBuffer, INTERP_MS, STATE_DT, PING_MS, Msg } from './net';
 import './ui/ui.css';
 const $=(id:string)=>document.getElementById(id)!;
 /** thin progress bar + label on the start menu */
@@ -192,7 +192,7 @@ function buildViewmodel(){
 function hudWeapon(){const w=W();$('w-name').textContent=w.name;
   $('w-meta').innerHTML='<span>'+clsOf(w.cls).label+'</span><span>'+MODE_LABEL[w.mode]+'</span>';}
 // entities
-type Ent={id:string;name:string;team:TeamId;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;body?:Body;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number;
+type Ent={id:string;name:string;team:TeamId;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;body?:Body;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number;buf?:SnapBuffer;clk?:ClockSync;ping?:number;
   route?:[number,number][];routeI?:number;rbest?:number;stuck?:number;target?:Ent;seen?:boolean;tgtT?:number;burn?:number;burnAcc?:number;burner?:string};
 const spawns=mapSpawns??[[-42,0],[42,0],[-42,-7],[42,7],[0,7],[0,-7],[-22,7],[22,-7]];
 /** team A spawns on the west half, B on the east (map spawns sit behind full cover at both short ends) */
@@ -233,6 +233,22 @@ function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
 // audio: src/core/audio.ts (shared context, synthesized guns)
 // net
 let peer:Peer|null=null,isHost=false,conns=new Map<string,DataConnection>(),hostConn:DataConnection|null=null,mode='menu',netStatus='solo';
+const deaths=new DeathDedupe(),seqF=new SeqFilter(),pingOf=new Map<string,PingTracker>(),connPlayer=new Map<string,string>(),botClk=new ClockSync();
+let sSeq=0,fSeq=0,bSeq=0;
+/** guest: RTT to host (key 'host'); host: RTT per guest id. Measured from ping/pong, never estimated. */
+const myPing=()=>{const t=pingOf.get('host');return t&&t.fresh(performance.now())?Math.round(t.rtt):undefined;};
+const pingText=(e:Ent):string=>{if(e.bot)return '—';const id=e===me?me.id:e.id;if(id.startsWith('host-'))return 'HOST';
+  const v=e===me?myPing():e.ping;return v===undefined?'—':String(Math.round(v));};
+function sendPings(){if(!peer)return;const m:Msg={t:'ping',id:me.id,ts:performance.now()};if(isHost)conns.forEach(c=>c.open&&c.send(m));else hostConn?.open&&hostConn.send(m);}
+function removeOther(id:string){const e=others.get(id);if(!e)return;e.body?.root.removeFromParent();others.delete(id);remoteFlame.delete(id);
+  seqF.clear('s'+id);seqF.clear('f'+id);pingOf.delete(id);feed(nameTag(e,id)+' left');}
+function ensureOther(id:string,name:string,team?:TeamId){let e=others.get(id);
+  if(!e){const t:TeamId=team??teamOfId(id);e={id,name,team:t,pos:new THREE.Vector3(),yaw:0,hp:100,k:0,d:0,walk:0,buf:new SnapBuffer(),clk:new ClockSync()};e.body=makeBody(name,t);others.set(id,e);feed(tagOf(e)+' joined '+TNAME[t]);}
+  e.lastSeen=performance.now();return e;}
+/** position the shooter actually SEES: snapshot buffer at now-INTERP_MS (== what render draws). Buffer time is arrival-aligned
+ *  (already includes one-way latency ≈ ping/2), so this is the standard "now - interp - ping/2" rewind. */
+const _seen=new THREE.Vector3();
+function seenPos(e:Ent){const s=e.buf?.sample(performance.now()-INTERP_MS);return s?_seen.set(s.x,s.y,s.z):e.pos;}
 const send=(m:Msg)=>{if(isHost)conns.forEach(c=>c.open&&c.send(m));else hostConn?.open&&hostConn.send(m);};
 const nameOf=(id:string)=>id===me.id?me.name:others.get(id)?.name||bots.find(b=>b.id===id)?.name||id;
 /** killfeed row: plain note, or killer [gun] victim with team-coloured names. Rows fade out by CSS and are removed after 6 s. */
@@ -244,6 +260,7 @@ const nameTag=(e:Ent|undefined,fallback:string)=>'<b class="'+teamCls(e)+'">'+(e
 const tagOf=(e?:Ent,fallback='')=>nameTag(e,fallback);
 /** one place for every kill: killfeed line (team-coloured names) + team score + match end. k/d counters stay with the caller */
 function registerKill(killerId:string,victimId:string){
+  if(!deaths.accept(victimId,performance.now()))return; // same death arriving via local path + relayed msg
   const k=entOf(killerId),v=entOf(victimId);
   // the gun is only known for our own kills (the net protocol carries none), so other rows show names only
   feedRow(nameTag(k,nameOf(killerId))+(killerId===me.id?'<span class="g">'+W().name+'</span>':'<span class="x">&rsaquo;</span>')+nameTag(v,nameOf(victimId)));
@@ -254,16 +271,27 @@ let matchStart=performance.now();
 function resetMatch(){matchStart=performance.now();teamScore.A=teamScore.B=0;for(const e of entsAll()){e.k=0;e.d=0;}matchOver=0;feed('New match — first to '+SCORE_LIMIT);}
 function onMsg(m:any,from?:DataConnection){
   if(!validMsg(m))return;
-  if(isHost&&from)for(const id of relayTargets(true,from.peer,[...conns.keys()]))conns.get(id)?.send(m);
-  if(m.t==='state'&&m.id!==me.id){let e=others.get(m.id);
-    if(!e){const team:TeamId=m.team??teamOfId(m.id);e={id:m.id,name:m.name,team,pos:new THREE.Vector3(),yaw:0,hp:100,k:0,d:0,walk:0};e.body=makeBody(m.name,team);others.set(m.id,e);feed(tagOf(e)+' joined '+TNAME[team]);}
-    e.pos.set(m.p[0],m.p[1],m.p[2]);e.yaw=m.yaw;e.hp=m.hp;e.k=m.k;e.d=m.d;e.lastSeen=performance.now();}
-  else if(m.t==='shoot'&&m.id!==me.id){const o=new THREE.Vector3(...m.o),d=new THREE.Vector3(...m.dir);
+  const now=performance.now();
+  if(m.t==='ping'){const back=from??hostConn;back?.open&&back.send({t:'pong',id:me.id,ts:m.ts});return;} // point-to-point, never relayed
+  if(m.t==='pong'){const key=isHost?m.id:'host';let t=pingOf.get(key);if(!t)pingOf.set(key,t=new PingTracker());t.sample(now-m.ts,now);return;}
+  if(m.t==='hit'&&!validDmg(m.dmg))return;
+  if(from&&(m.t==='hello'||m.t==='state'))connPlayer.set(from.peer,m.id);
+  if(isHost&&from&&relayable(m))for(const id of relayTargets(true,from.peer,[...conns.keys()]))conns.get(id)?.send(m);
+  if(m.t==='hello'&&m.id!==me.id)ensureOther(m.id,m.name,m.team);
+  else if(m.t==='state'&&m.id!==me.id){if(!seqF.accept('s'+m.id,m.seq))return;
+    const fresh=!others.has(m.id),e=ensureOther(m.id,m.name,m.team);
+    e.buf!.push(m.ts===undefined?now:e.clk!.add(now,m.ts),m.p,m.yaw);if(fresh)e.pos.set(m.p[0],m.p[1],m.p[2]);
+    e.yaw=fresh?m.yaw:e.yaw;e.hp=m.hp;e.k=m.k;e.d=m.d;e.ping=m.ping;if(m.team)e.team=m.team;}
+  else if(m.t==='shoot'&&m.id!==me.id){if(!seqF.accept('f'+m.id,m.seq))return;const o=new THREE.Vector3(...m.o),d=new THREE.Vector3(...m.dir);
     if(m.fl)remoteFlame.set(m.id,{o,dir:d,t:0.2});else tracer(o,d,0xffcc88,60);others.get(m.id)?.body?.shot();}
-  else if(m.t==='hit'&&m.to===me.id)hurt(m.dmg,m.from);
+  else if(m.t==='hit'&&m.to===me.id){const s=entOf(m.from);if(s&&s!==me&&(s.hp<=0||s.team===me.team))return;hurt(m.dmg,m.from);} // no friendly fire, no dead shooters
   else if(m.t==='death'){registerKill(m.killer,m.victim);const e=entOf(m.victim);if(e&&e!==me)e.hp=0;}
-  else if(m.t==='bots'&&!isHost)m.bots.forEach((sb:any)=>{const b=bots.find(x=>x.id===sb.id);if(b){b.pos.set(sb.p[0],sb.p[1],sb.p[2]);b.yaw=sb.yaw;b.hp=sb.hp;}});
+  else if(m.t==='bye'&&m.id!==me.id)removeOther(m.id);
+  else if(m.t==='bots'&&!isHost){if(!seqF.accept('bots',m.seq))return;const t=m.ts===undefined?now:botClk.add(now,m.ts);
+    m.bots.forEach((sb:any)=>{const b=bots.find(x=>x.id===sb.id);if(b){b.buf??=new SnapBuffer();const first=!b.buf.s.length;b.buf.push(t,sb.p,sb.yaw);if(first){b.pos.set(sb.p[0],sb.p[1],sb.p[2]);b.yaw=sb.yaw;}b.hp=sb.hp;}});}
 }
+function lostPeer(c:DataConnection){conns.delete(c.peer);const id=connPlayer.get(c.peer);connPlayer.delete(c.peer);
+  if(id){removeOther(id);send({t:'bye',id});}}
 function startNet(host:boolean,code:string){
   isHost=host;me.name=(($('name')as HTMLInputElement).value||'PLAYER').toUpperCase();
   me.id=host?'host-'+me.name:'p-'+Math.random().toString(36).slice(2,8);me.team=teamOfId(me.id);me.pos.copy(spawnPos(me.team));
@@ -271,9 +299,10 @@ function startNet(host:boolean,code:string){
   peer=new Peer(host?roomPeerId(code):undefined as any,{debug:0});
   peer.on('open',()=>{if(host){netStatus='hosting '+code;begin();}
     else{hostConn=peer!.connect(roomPeerId(code),{reliable:true});
-      hostConn.on('open',()=>{netStatus='joined '+code;send({t:'hello',id:me.id,name:me.name});begin();});
-      hostConn.on('data',d=>onMsg(d));hostConn.on('error',()=>$('status').textContent='Room not found — host first or solo.');}});
-  peer.on('connection',c=>{conns.set(c.peer,c);c.on('data',d=>onMsg(d,c));c.on('close',()=>conns.delete(c.peer));});
+      hostConn.on('open',()=>{netStatus='joined '+code;send({t:'hello',id:me.id,name:me.name,team:me.team});sendPings();begin();});
+      hostConn.on('data',d=>onMsg(d));hostConn.on('error',()=>$('status').textContent='Room not found — host first or solo.');
+      hostConn.on('close',()=>{netStatus='host left';$('status').textContent='Host disconnected.';feed('Host disconnected');pingOf.clear();for(const id of[...others.keys()])removeOther(id);});}});
+  peer.on('connection',c=>{conns.set(c.peer,c);c.on('data',d=>onMsg(d,c));c.on('close',()=>lostPeer(c));c.on('error',()=>lostPeer(c));});
   peer.on('error',(e:any)=>$('status').textContent='Network: '+e.type+(e.type==='unavailable-id'?' — code taken, join instead.':''));
 }
 // gameplay
@@ -300,8 +329,8 @@ const sb=$('sb');
 const fmtT=(ms:number)=>{const t=Math.floor(ms/1000);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');};
 function sbHtml(){
   const col=(t:TeamId)=>{const rows=entsAll().filter(e=>e.team===t).sort((a,b)=>b.k-a.k||a.d-b.d);
-    return '<div class="tm" style="--c:var(--team-'+(t==='A'?'a':'b')+')"><div class="th"><b>'+TNAME[t]+'</b><span>'+teamScore[t]+'</span></div><div class="ch"><span>PLAYER</span><span>K</span><span>D</span></div>'
-      +rows.map(e=>'<div class="r'+(e===me?' me':'')+(e.hp<=0?' dead':'')+'"><span>'+e.name+(e.bot?'<small>BOT</small>':'')+'</span><span>'+e.k+'</span><span>'+e.d+'</span></div>').join('')+'</div>';};
+    return '<div class="tm" style="--c:var(--team-'+(t==='A'?'a':'b')+')"><div class="th"><b>'+TNAME[t]+'</b><span>'+teamScore[t]+'</span></div><div class="ch"><span>PLAYER</span><span>K</span><span>D</span><span>PING</span></div>'
+      +rows.map(e=>'<div class="r'+(e===me?' me':'')+(e.hp<=0?' dead':'')+'"><span>'+e.name+(e.bot?'<small>BOT</small>':'')+'</span><span>'+e.k+'</span><span>'+e.d+'</span><span>'+(peer||e===me?pingText(e):'—')+'</span></div>').join('')+'</div>';};
   return '<div class="sbp"><div class="hd"><span>'+(MAP==='industrial'?'Dockyard':'Larkspur')+' · Team deathmatch</span><span>First to '+SCORE_LIMIT+' · '+fmtT(performance.now()-matchStart)+'</span></div><div class="cols">'+col('A')+col('B')+'</div></div>';
 }
 addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='Tab'){e.preventDefault();sb.style.display=mode==='play'?'block':'none';if(mode==='play')sb.innerHTML=sbHtml();}if(e.code==='KeyR')reload();
@@ -364,7 +393,7 @@ function shoot(){
   for(let k=0;k<n;k++){
     const dir=base.clone();dir.x+=(Math.random()-.5)*sp*2;dir.y+=(Math.random()-.5)*sp*2;dir.normalize();
     const wallD=k<3?tracer(origin.clone().add(dir.clone().multiplyScalar(1.1)),dir):col.raycast(origin,dir,90);
-    if(k===0)send({t:'shoot',id:me.id,o:origin.toArray(),dir:dir.toArray()});
+    if(k===0)send({t:'shoot',id:me.id,o:origin.toArray(),dir:dir.toArray(),seq:++fSeq,ts:performance.now()});
     let blocked=false;
     for(const d of destructibles){if(d.hp<=0)continue;const to=d.pos.clone().sub(origin),dist=to.length();
       if(dist<wallD+1&&to.normalize().dot(dir)>Math.cos(Math.atan2(0.85,dist))){hitDestructible(d,26*w.dmg);blocked=true;break;}}
@@ -372,7 +401,7 @@ function shoot(){
     let best:{e:Ent;dist:number;head:boolean}|null=null;
     for(const e of targets){
       for(const[hy,head]of[[1.66,true],[1.15,false]]as const){
-        const c=e.pos.clone();c.y+=hy;const to=c.sub(origin);const dist=to.length();
+        const c=seenPos(e).clone();c.y+=hy;const to=c.sub(origin);const dist=to.length();
         if(dist>wallD+0.6)continue;
         const ang=Math.acos(THREE.MathUtils.clamp(to.normalize().dot(dir),-1,1));
         if(ang<Math.atan2(head?0.22:0.48,dist)&&(!best||dist<best.dist))best={e,dist,head};}}
@@ -391,7 +420,7 @@ function fireGrenade(){
   const right=new THREE.Vector3().crossVectors(dir,camera.up).normalize();
   const m=new THREE.Mesh(nadeGeo,nadeMat);m.position.copy(camera.position).addScaledVector(dir,0.9).addScaledVector(right,0.12);m.position.y-=0.1;scene.add(m);
   nades.push({m,v:dir.clone().multiplyScalar(26).add(new THREE.Vector3(0,1.6,0)),life:3.5});
-  send({t:'shoot',id:me.id,o:camera.position.toArray(),dir:dir.toArray()});
+  send({t:'shoot',id:me.id,o:camera.position.toArray(),dir:dir.toArray(),seq:++fSeq,ts:performance.now()});
 }
 function nadeBurst(p:THREE.Vector3){
   explode(p,false,true);
@@ -428,7 +457,7 @@ function fireFlame(dt:number){
   const o=camera.position.clone().addScaledVector(dir,0.9).addScaledVector(right,0.14);o.y-=0.14;
   flame.emit(o,dir,dt);flashLight.intensity=14;
   flameSnd-=dt;if(flameSnd<=0){flameSnd=0.1;beep(90,.14,'sawtooth',.05,-20);}
-  flameNet-=dt;if(flameNet<=0){flameNet=0.12;send({t:'shoot',id:me.id,o:o.toArray(),dir:dir.toArray(),fl:true});}
+  flameNet-=dt;if(flameNet<=0){flameNet=0.12;send({t:'shoot',id:me.id,o:o.toArray(),dir:dir.toArray(),fl:true,seq:++fSeq,ts:performance.now()});}
   const reach=Math.min(FLAME_RANGE,col.raycast(o,dir,FLAME_RANGE));
   for(const e of[...(isHost||!peer?bots:[]),...others.values()]){if(e.hp<=0||e.team===me.team)continue;
     const c=e.pos.clone();c.y+=1.1;const to=c.sub(o),dist=to.length();if(dist>reach+0.8)continue;
@@ -601,7 +630,7 @@ declare const __BUILD_ID__:string;
   sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,weapon:W().name,gun:W().gear,bots:bots.length,map:MAP,tris:triCount,charTris:soldiers.tris,rig:soldiers.info,frameTris:renderer.info.render.triangles,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls,tier:gfx.tier,scale:gfx.scale,dpr:renderer.getPixelRatio(),shadow:sun.castShadow,post:gfx.usePost})};
 if(params.get('qa')){me.name='QA';begin();if(MAP==='suburb'){me.pos.set(-42,0,2.6);me.yaw=-1.4;}else me.yaw=-Math.PI/2;pitch=-0.04;}
 const _origin=new THREE.Vector3();
-let qaTop=false;let qaCamOv:number[]|null=null;let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
+let qaTop=false;let qaCamOv:number[]|null=null;let last=performance.now(),netT=0,pingT=0,uiT=0,fpsAcc=0,fpsN=0,fps=60;
 function loop(now:number){
   requestAnimationFrame(loop);
   // rAF timestamps can predate the performance.now() baseline: a negative dt would grow recoil/muzzle flash instead of decaying them
@@ -640,11 +669,16 @@ function loop(now:number){
     if(matchOver>0){matchOver-=dt;if(matchOver<=0)resetMatch();}
     updateBots(dt);
     // death clip plays out (≈2 s) before the body hides until respawn
+    if(peer){const rt=performance.now()-INTERP_MS;for(const e of[...others.values(),...(isHost?[]:bots)]){const sn=e.buf?.sample(rt);if(sn){e.pos.set(sn.x,sn.y,sn.z);e.yaw=sn.yaw;}}}
     for(const e of[...bots,...others.values()]){if(!e.body)continue;
       e.body.update(dt,e.pos,e.yaw,e.hp>0);e.body.root.visible=e.hp>0||e.body.deadFor<2.2;}
     netT-=dt;
-    if(peer&&netT<=0){netT=0.06;send({t:'state',id:me.id,name:me.name,p:me.pos.toArray(),yaw:me.yaw,hp:me.hp,k:me.k,d:me.d,team:me.team});
-      if(isHost)send({t:'bots',bots:bots.map(b=>({id:b.id,p:b.pos.toArray(),yaw:b.yaw,hp:b.hp}))});}
+    if(peer&&netT<=0){netT=STATE_DT;const ts=performance.now();send({t:'state',id:me.id,name:me.name,p:me.pos.toArray(),yaw:me.yaw,hp:me.hp,k:me.k,d:me.d,team:me.team,seq:++sSeq,ts,ping:isHost?0:myPing()});
+      if(isHost)send({t:'bots',bots:bots.map(b=>({id:b.id,p:b.pos.toArray(),yaw:b.yaw,hp:b.hp})),seq:++bSeq,ts});}
+    pingT-=dt*1000;if(pingT<=0){pingT=PING_MS;sendPings();}
+    uiT-=dt;if(uiT<=0){uiT=0.5;const pe=$('ping'),pv=peer?(isHost?'HOST':myPing()):'SOLO',txt=typeof pv==='number'?pv+' ms':pv==null?'— ms':pv;
+      if(pe.textContent!==txt)pe.textContent=txt;pe.className=typeof pv==='number'?(pv<60?'ok':pv<120?'mid':'bad'):'';
+      if(peer&&mode==='play')for(const e of[...others.values()])if(performance.now()-(e.lastSeen||0)>8000)removeOther(e.id);}
     const hp=Math.max(0,Math.round(me.hp));$('hp-n').textContent=String(hp);$('vitals').classList.toggle('low',hp<30);
     const hb=$('hp-bar');if(!hb.firstChild)for(let i=0;i<10;i++)hb.appendChild(document.createElement('i'));
     hb.childNodes.forEach((n,i)=>(n as HTMLElement).classList.toggle('on',hp>i*10));
