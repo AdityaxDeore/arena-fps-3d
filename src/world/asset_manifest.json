@@ -246,12 +246,25 @@
     0.0,
     0.161
    ]
+  },
+  "crackRock": {
+   "id": "sandstone_cracks",
+   "tile": 2.0,
+   "res": 1024,
+   "g": [
+    0.859,
+    0.984
+   ],
+   "b": [
+    0.0,
+    0.043
+   ]
   }
  },
  "hdri": {
   "sky": {
-   "id": "goegap_road",
-   "file": "assets/hdri/goegap_road_2k.hdr"
+   "id": "qwantani_sunset_puresky",
+   "file": "assets/hdri/qwantani_sunset_puresky_2k.hdr"
   }
  }
 }

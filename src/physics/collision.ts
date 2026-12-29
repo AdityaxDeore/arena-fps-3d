@@ -87,18 +87,21 @@ export class CollisionWorld {
 
   /** distance to the first static hit along a normalised ray (ground plane included), or maxD */
   raycast(o: THREE.Vector3, d: THREE.Vector3, maxD: number): number {
-    let best = maxD;
-    if (d.y < -1e-6) { const t = -o.y / d.y; if (t >= 0 && t < best) best = t; }
+    let best = maxD, tag: string | undefined = undefined;
+    if (d.y < -1e-6) { const t = -o.y / d.y; if (t >= 0 && t < best) { best = t; tag = 'ground'; } }
     for (const b of this.boxes) {
       const t = rayBox(o, d, b, best);
-      if (t < best) best = t;
+      if (t < best) { best = t; tag = b.tag; }
     }
     for (const c of this.cyls) {
       const t = rayCyl(o, d, c, best);
-      if (t < best) best = t;
+      if (t < best) { best = t; tag = c.tag; }
     }
+    this.lastTag = best < maxD ? tag ?? 'wall' : undefined;
     return best;
   }
+  /** collider tag of the surface the last raycast() hit ('ground' for the floor plane, undefined for a miss) */
+  lastTag: string | undefined;
 
   /** clear line of sight between two points */
   los(a: THREE.Vector3, b: THREE.Vector3): boolean {

@@ -258,7 +258,64 @@ def main_v7():
     open(os.path.join(ROOT, 'work/v7_credits_rows.md'), 'w').write('\n'.join(rows) + '\n')
 
 
+# v8 golden-hour canyon pass (python3 -I scripts/fetch_assets.py --v8). All CC0 Poly Haven.
+#   models: photoscanned cliffs / boulders (glTF at the given texture res) → work/raw/models/<id>/, decimated into LOD chains
+#           by scripts/build_v8.mjs;  texture: sandstone crack network (triplanar detail on the cliffs);  HDRI: golden-hour sky
+V8_MODELS = [
+    ('cliffStrata', 'mountainside', '2k', 'layered strata cliff faces ringing the arena'),
+    ('cliffBlock', 'namaqualand_cliff_02', '2k', 'fractured block cliff faces, canyon walls'),
+    ('talusWall', 'namaqualand_cliff_01', '1k', 'boulder talus at cliff bases'),
+    ('boulderA', 'namaqualand_boulder_02', '1k', 'talus boulders, pebble scatter source'),
+    ('boulderB', 'namaqualand_boulder_04', '1k', 'talus boulders'),
+]
+V8_TEX = [('crackRock', 'ph', 'sandstone_cracks', 1024, 1024, False, 'crack network detail (normal + roughness) on cliffs')]
+V8_HDRI = ('sky', 'qwantani_sunset_puresky', '2k')
+
+
+def main_v8():
+    global RAW
+    RAW = os.path.join(ROOT, 'work/raw')
+    os.makedirs(OUT_TEX, exist_ok=True)
+    mpath = os.path.join(ROOT, 'src/world/asset_manifest.json')
+    manifest = json.load(open(mpath)); rows = []
+    for key, aid, res, use in V8_MODELS:
+        files = jget(f'https://api.polyhaven.com/files/{aid}')
+        info = jget(f'https://api.polyhaven.com/info/{aid}')
+        g = files['gltf'][res]['gltf']
+        d = os.path.join(RAW, 'models', aid)
+        get(g['url'], os.path.join(d, f'{aid}.gltf'))
+        for rel, f in g['include'].items():
+            rel = os.path.normpath(rel)
+            if rel.startswith('..') or os.path.isabs(rel):
+                raise ValueError(f'unsafe include path {rel}')
+            get(f['url'], os.path.join(d, rel))
+        authors = ', '.join(info.get('authors', {}).keys())
+        rows.append(f'| `models/v8/{key}_lod0/1/2.glb` | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | https://polyhaven.com/a/{aid} | {use} (dims {[round(v / 1000, 1) for v in info["dimensions"]]} m) |')
+        print('v8 model', key, aid, file=sys.stderr)
+    for key, _s, aid, res, arm_res, tint, use in V8_TEX:
+        tile, url, authors = polyhaven(key, aid, res, arm_res, tint)
+        manifest['tex'][key] = {'id': aid, 'tile': tile, 'res': res, **arm_stats(os.path.join(OUT_TEX, f'{key}_arm.jpg'))}
+        rows.append(f'| `{key}_diff/nor/arm` | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | {url} | {use} (tile {tile} m) |')
+    key, aid, res = V8_HDRI
+    files = jget(f'https://api.polyhaven.com/files/{aid}')
+    info = jget(f'https://api.polyhaven.com/info/{aid}')
+    name = f'{aid}_{res}.hdr'
+    raw = get(files['hdri'][res]['hdr']['url'], os.path.join(RAW, aid, name))
+    with open(raw, 'rb') as f, open(os.path.join(OUT_HDR, name), 'wb') as o:
+        o.write(f.read())
+    old = manifest['hdri'].get(key, {}).get('file')
+    manifest['hdri'][key] = {'id': aid, 'file': f'assets/hdri/{name}'}
+    if old and old != manifest['hdri'][key]['file'] and os.path.exists(os.path.join(ROOT, 'public', old)):
+        os.remove(os.path.join(ROOT, 'public', old))  # the previous sky is no longer referenced; keep the download small
+    authors = ', '.join(info.get('authors', {}).keys())
+    rows.append(f'| `hdri/{name}` | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | https://polyhaven.com/a/{aid} | golden-hour sky background + IBL, sun direction measured from it |')
+    json.dump(manifest, open(mpath, 'w'), indent=1)
+    open(os.path.join(ROOT, 'work/v8_credits_rows.md'), 'w').write('\n'.join(rows) + '\n')
+
+
 def main():
+    if '--v8' in sys.argv:
+        return main_v8()
     if '--v7' in sys.argv:
         return main_v7()
     if '--models' in sys.argv:

@@ -16,6 +16,12 @@ import { ArsenalUI, mountLoadout } from './ui/arsenal_ui';
 import { beep, gunShot, gunSfx } from './core/audio';
 import { FlameJet, FLAME_RANGE, FLAME_CONE } from './world/flame';
 import { mulberry32 } from './core/rng';
+import { buildCanyon } from './world/canyon';
+import { FX, MuzzleFlash, surfaceOf } from './world/fx';
+import { DroneFleet, SUN_RIM } from './world/drones';
+import { Atmosphere } from './world/dust';
+import { applyWear } from './world/wear';
+import { prepRifle } from './world/rifle_hd';
 import { TouchUI } from './ui/touch';
 import { prefs, savePrefs, prefTier, isTouchDevice, QualityPref } from './core/quality';
 import { roomPeerId, validMsg, relayTargets, relayable, damageFor, validDmg, PingTracker, SeqFilter, DeathDedupe, ClockSync, SnapBuffer, INTERP_MS, STATE_DT, PING_MS, Msg } from './net';
@@ -50,8 +56,8 @@ if(skyInfo){
   const pmrem=new THREE.PMREMGenerator(renderer); scene.environment=pmrem.fromScene(new THREE.Scene().add(sky.clone()) as any,0.04).texture;
 }
 // warm dry-yard grade (no desert HDRI could be fetched this session): dust-warm haze, slightly lower fog start, amber sun
-if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xe6c68f),0.6);(scene.fog as THREE.Fog).near=55;(scene.fog as THREE.Fog).far=210;}
-const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffd9a0:0xfff1de,3.35); sun.position.copy(sunOff); sun.castShadow=true;
+if(MAP==='industrial'){(scene.fog as THREE.Fog).color.lerp(new THREE.Color(0xe9b98c),0.55);(scene.fog as THREE.Fog).near=45;(scene.fog as THREE.Fog).far=190;}
+const sun=new THREE.DirectionalLight(MAP==='industrial'?0xffc387:0xfff1de,3.35); sun.position.copy(sunOff); sun.castShadow=true;
 sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,far:220});
 sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.03; scene.add(sun,sun.target);
 // pure-sky HDRIs have a dark lower hemisphere and there is no GI: a warm hemisphere fill stands in for sunlit-concrete bounce
@@ -354,6 +360,18 @@ addEventListener('mousedown',e=>{if(mode==='play'&&document.pointerLockElement){
 addEventListener('mouseup',e=>{if(e.button===0)firing=false;if(e.button===2)ads=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
 function reload(){if(ammo<W().mag&&!reloading&&me.hp>0){reloading=W().reload;gunSfx.reload(W().cls,W().reload);}}
+// v8: canyon ring, material FX, recon drones, dust/haze (phone tiers cap counts; LOD by distance)
+const fx=new FX(scene,()=>0,isTouchDevice?{add:500,alpha:400}:{add:1400,alpha:1100});
+const sunDirN=sunOff.clone().normalize();SUN_RIM.dir.value.copy(sunDirN);
+const atmo=new Atmosphere(scene,sunDirN,sun.color);
+const drones=new DroneFleet(scene,isTouchDevice?3:6,fx,()=>0);
+if(MAP==='industrial'){
+  applyWear(mats.container as THREE.MeshStandardMaterial,{mode:'box',key:'container',width:0.1,freq:9,edge:0.7,flat:0.08,bare:0x8a6a50,metal:1,dust:0.5,scuff:0.3,dustScale:6});
+  prepRifle(gear.guns.m4??new THREE.Object3D()).catch(()=>{});
+  gfx.onTier(t=>atmo.setCount([350,900,2000][t]));
+  buildCanyon(scene,tex.crackRock,MAP_HX,MAP_HZ,isTouchDevice||gfx.tier===0,isTouchDevice?250:700).catch(e=>console.warn('canyon',e));
+  drones.load(isTouchDevice||gfx.tier===0).catch(e=>console.warn('drones',e));
+}else atmo.setCount(0);
 const tracers:{l:THREE.Line;life:number}[]=[];
 function tracer(o:THREE.Vector3,dir:THREE.Vector3,color=0xffdd99,maxD=90){
   const wallD=col.raycast(o,dir,maxD);const end=o.clone().add(dir.clone().multiplyScalar(wallD));
@@ -367,6 +385,7 @@ function tracer(o:THREE.Vector3,dir:THREE.Vector3,color=0xffdd99,maxD=90){
 }
 function explode(p:THREE.Vector3,hurtSelf=true,big=false){
   if(big)gunSfx.boom(1);else beep(70,.5,'sawtooth',.3,-40);
+  fx.explosion(p,big?1:0.7);
   const n=Math.round(90*gfx.particles),a=new Float32Array(n*3),v:THREE.Vector3[]=[];
   for(let i=0;i<n;i++){a.set([p.x,p.y,p.z],i*3);v.push(new THREE.Vector3().randomDirection().multiplyScalar(3+Math.random()*7));}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(a,3));
@@ -397,11 +416,15 @@ function shoot(){
   for(let k=0;k<n;k++){
     const dir=base.clone();dir.x+=(Math.random()-.5)*sp*2;dir.y+=(Math.random()-.5)*sp*2;dir.normalize();
     const wallD=k<3?tracer(origin.clone().add(dir.clone().multiplyScalar(1.1)),dir):col.raycast(origin,dir,90);
+    const tag=col.lastTag;
     if(k===0)send({t:'shoot',id:me.id,o:origin.toArray(),dir:dir.toArray(),seq:++fSeq,ts:performance.now()});
     let blocked=false;
     for(const d of destructibles){if(d.hp<=0)continue;const to=d.pos.clone().sub(origin),dist=to.length();
       if(dist<wallD+1&&to.normalize().dot(dir)>Math.cos(Math.atan2(0.85,dist))){hitDestructible(d,26*w.dmg);blocked=true;break;}}
     if(blocked)continue;
+    const dh=drones.ready?drones.raycast(origin,dir,wallD):null;
+    if(dh){drones.damage(dh.i,26*w.dmg,origin.clone().addScaledVector(dir,dh.t),dir);continue;}
+    if(wallD<90&&k<4){const ip=origin.clone().addScaledVector(dir,wallD),up=tag==='ground';fx.impact(ip,up?new THREE.Vector3(0,1,0):dir.clone().negate(),surfaceOf(tag));}
     let best:{e:Ent;dist:number;head:boolean}|null=null;
     for(const e of targets){
       for(const[hy,head]of[[1.66,true],[1.15,false]]as const){
@@ -594,6 +617,7 @@ $('load').textContent='Ready';$('loadr').textContent=triCount.toLocaleString()+'
 declare const __BUILD_ID__:string;
 // QA hooks
 (window as any).__qa={start:()=>{me.name='QA';begin();},shoot,
+  drone:(i:number)=>drones.pos(i)?.toArray(),droneAlive:()=>drones.alive,droneTris:()=>drones.tris,
   net:()=>({mode,isHost,netStatus,myPing:myPing()??null,me:{id:me.id,team:me.team,pos:me.pos.toArray(),hp:me.hp,k:me.k,d:me.d},others:[...others.values()].map(e=>({id:e.id,name:e.name,team:e.team,pos:e.pos.toArray(),hp:e.hp,ping:e.ping??null})),bots:bots.map(b=>({id:b.id,hp:b.hp,pos:b.pos.toArray()})),pingHud:document.getElementById('ping')?.textContent}),
   view:(x:number,z:number,yaw:number,p=0)=>{qaFreeze=true;me.pos.set(x,0,z);me.yaw=yaw;pitch=p;bots.forEach(b=>b.pos.set(0,-50,0));},
   live:()=>{qaFreeze=false;qaCamOv=null;},
@@ -701,7 +725,7 @@ function loop(now:number){
   }
   for(let i=tracers.length-1;i>=0;i--){tracers[i].life-=dt;(tracers[i].l.material as THREE.Material).opacity=Math.max(0,tracers[i].life*12);
     if(tracers[i].life<=0){scene.remove(tracers[i].l);tracers.splice(i,1);}}
-  props.update(camera.position);
+  props.update(camera.position);fx.update(dt);drones.update(dt,camera.position);atmo.update(dt,camera.position);
   const fc=mode==='menu'?_origin:me.pos;sun.position.copy(fc).add(sunOff);sun.target.position.copy(fc);
   if(qaCamOv){camera.position.set(qaCamOv[0],qaCamOv[1],qaCamOv[2]);camera.rotation.set(qaCamOv[4],qaCamOv[3],0,'YXZ');camera.fov=qaCamOv[5]||60;camera.updateProjectionMatrix();}
   if(qaTop){camera.position.set(0,64,0.01);camera.rotation.set(-Math.PI/2,0,0);camera.fov=74;camera.updateProjectionMatrix();}
