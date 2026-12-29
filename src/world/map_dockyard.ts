@@ -1,6 +1,7 @@
-// "Dockyard" TDM arena (docs/MAP_LAYOUT.md): 92 × 68 m, MIRROR-symmetric about x = 0 (west = blue, east = red).
+// "Dockyard" TDM arena (docs/MAP_LAYOUT.md): 76 × 52 m, MIRROR-symmetric about x = 0 (west = blue, east = red).
+//   Proportions follow BGMI's compact Warehouse TDM (spawn houses at the short ends, one central warehouse, container / crate cover between).
+//   Everything is derived from player height 1.8 m and the ISO 20 ft container 6.058 × 2.438 × 2.591 m (no official BGMI numbers exist).
 //   authored for the WEST half with negative x; sym() replays it mirrored for the east half, so both teams get identical routes.
-//   north lane  z −33…−12  container yard      · centre  x −14…14 warehouse with roof + gantries · south lane z 12…33 watchtower / sandbags / timber house
 // Everything is seeded (kit.rng) and colliders come from fixed sizes, so every peer collides identically.
 import * as THREE from 'three';
 import * as P from './props';
@@ -8,11 +9,18 @@ import { Props, ModelKey, modelSize } from './models';
 import { stainUV } from './textures';
 import { range } from '../core/rng';
 import { buildBackdrop } from './backdrop';
+import * as D from './detail';
 
 export type Shape = { x: number; z: number; sx: number; sz: number; c: string };
 export type DockyardOut = { shapes: Shape[]; dyn: [number, number, boolean][]; spawns: [number, number][]; routes: [number, number][][] };
+/** playable half-extents: perimeter wall centres at x = ±MAP_HX, z = ±MAP_HZ */
+export const MAP_HX = 38, MAP_HZ = 26;
+/** the numbers the docs table and the elevation diagram are generated from */
+export const DIMS = { mapX: 2 * MAP_HX, mapZ: 2 * MAP_HZ, whX: 24, whZ: 16, whH: 7.2, parapet: 1.1, door: [2.4, 3.0], gantry: 3.4,
+  houseX: 8, houseZ: 10, houseH: 4.2, blastH: 2.4, ctn: [6.058, 2.438, 2.591], crate: 1.1, barrel: 0.9, crouch: 1.1, stand: 1.6, full: 2.4, player: 1.8 };
 const PI = Math.PI;
 const BLUE = 0x2c6cb5, RED = 0xb83a2a;
+const WARM = [0x8a4a32, 0x5a6a3a, 0x7a6a48, 0x4a5a64, 0x9a7a3a, 0x6a3a2e]; // faded olive / rust / sand / slate container palette
 
 export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metrePlane: (w: number, h: number) => THREE.BufferGeometry): DockyardOut {
   const { b: batch, m: mats, col, rng } = k;
@@ -35,26 +43,30 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
   const solid = (x: number, y0: number, z: number, sx: number, sy: number, sz: number, tag: string) => col.addBox(x, y0, z, sx, sy, sz, tag);
 
   // ------------------------------------------------------------ ground: asphalt lane, slab joints, team paint
-  const lane = new THREE.Mesh(metrePlane(96, 11), mats.asphalt);
+  const lane = new THREE.Mesh(metrePlane(2 * MAP_HX, 6.4), mats.asphalt);
   lane.rotation.x = -PI / 2; lane.position.y = 0.02; lane.receiveShadow = true; scene.add(lane);
-  for (let x = -44; x <= 44; x += 4) if (Math.abs(x) > 15) B(2.2, 0.02, 0.16, x, 0.04, 0, mats.marking, 0xf2d13c);
-  for (const z of [-5.15, 5.15]) for (const s of [-1, 1]) B(30, 0.02, 0.14, s * 30, 0.04, z, mats.marking, 0xe8e6de);
+  for (const sz of [-1, 1]) {
+    const edge = new THREE.Mesh(metrePlane(2 * MAP_HX, 1.1), mats.sandEdge);
+    edge.rotation.x = -PI / 2; edge.rotation.z = sz > 0 ? 0 : PI; edge.position.set(0, 0.026, sz * 3.2 + sz * 0.15); edge.receiveShadow = true; scene.add(edge);
+  }
+  for (let x = -36; x <= 36; x += 4) if (Math.abs(x) > 13) B(2.2, 0.02, 0.16, x, 0.04, 0, mats.marking, 0xf2d13c);
   const joint = 0x2e2b27;
-  for (let z = -30; z <= 30; z += 6) if (Math.abs(z) > 6) B(92, 0.006, 0.03, 0, 0.004, z, mats.joint, joint);
-  for (let x = -42; x <= 42; x += 6) for (const [z0, z1] of [[-34, -5.6], [5.6, 34]] as const) B(0.03, 0.006, z1 - z0, x, 0.004, (z0 + z1) / 2, mats.joint, joint);
-  for (let i = 0; i < 14; i++) { const x = range(rng, -44, 44), z = (rng() < 0.5 ? -1 : 1) * range(rng, 7, 32); B(range(rng, 1.2, 3.4), 0.006, 0.05, x, 0.005, z, mats.joint, 0x1e1c1a, range(rng, 0, PI)); }
-  // team safe-zone bars in front of each base
-  for (const [s, c] of [[-1, BLUE], [1, RED]] as const) { B(0.45, 0.02, 24, s * 33.2, 0.04, 0, mats.marking, c); for (let z = -10; z <= 10; z += 2.5) B(1.6, 0.02, 0.18, s * 32.2, 0.045, z, mats.marking, c, 0.6); }
+  for (let z = -24; z <= 24; z += 6) if (Math.abs(z) > 4) B(2 * MAP_HX, 0.006, 0.03, 0, 0.004, z, mats.joint, joint);
+  for (let x = -36; x <= 36; x += 6) for (const [z0, z1] of [[-MAP_HZ, -3.4], [3.4, MAP_HZ]] as const) B(0.03, 0.006, z1 - z0, x, 0.004, (z0 + z1) / 2, mats.joint, joint);
+  for (let i = 0; i < 12; i++) { const x = range(rng, -36, 36), z = (rng() < 0.5 ? -1 : 1) * range(rng, 5, 24); B(range(rng, 1.2, 3.4), 0.006, 0.05, x, 0.005, z, mats.joint, 0x1e1c1a, range(rng, 0, PI)); }
+  // team safe-zone bars in front of each spawn house
+  for (const [s, c] of [[-1, BLUE], [1, RED]] as const) { B(0.4, 0.02, 14, s * 26.2, 0.04, 0, mats.marking, c); }
   const flat = (x: number, z: number, ry: number) => P.mul(P.M(x, 0.045, z, ry), P.M(0, 0, 0, 0, -PI / 2));
-  P.stencil(k, flat(-27, 3.2, PI / 2), 3.4, 'KEEP CLEAR', 0xf2d13c); P.stencil(k, flat(27, -3.2, -PI / 2), 3.4, 'KEEP CLEAR', 0xf2d13c);
+  P.stencil(k, flat(-19.5, 2.2, PI / 2), 3.0, 'KEEP CLEAR', 0xf2d13c); P.stencil(k, flat(19.5, -2.2, -PI / 2), 3.0, 'KEEP CLEAR', 0xf2d13c);
 
   // ------------------------------------------------------------ perimeter: precast wall with panel joints (reads as the arena boundary)
-  const wallC = 0xdcccae;
-  B(92, 3.2, 0.4, 0, 1.6, -34, mats.wallPanel, wallC); B(92, 0.12, 0.5, 0, 3.26, -34, mats.concrete, 0xbab6ae);
-  B(92, 3.2, 0.4, 0, 1.6, 34, mats.wallPanel, wallC); B(92, 0.12, 0.5, 0, 3.26, 34, mats.concrete, 0xbab6ae);
-  for (const s of [-1, 1]) { B(0.4, 3.2, 68, s * 46, 1.6, 0, mats.wallPanel, wallC); B(0.5, 0.12, 68, s * 46, 3.26, 0, mats.concrete, 0xbab6ae); }
-  for (let x = -42; x <= 42; x += 4) for (const z of [-33.79, 33.79]) B(0.05, 3.1, 0.012, x, 1.6, z, mats.joint, 0x55504a);
-  for (let z = -30; z <= 30; z += 4) for (const x of [-45.79, 45.79]) B(0.012, 3.1, 0.05, x, 1.6, z, mats.joint, 0x55504a);
+  const wallC = 0xdcccae, PH = 3.6;
+  for (const s of [-1, 1]) {
+    B(2 * MAP_HX, PH, 0.4, 0, PH / 2, s * MAP_HZ, mats.wallPanel, wallC); B(2 * MAP_HX, 0.12, 0.5, 0, PH + 0.06, s * MAP_HZ, mats.concrete, 0xbab6ae);
+    B(0.4, PH, 2 * MAP_HZ, s * MAP_HX, PH / 2, 0, mats.wallPanel, wallC); B(0.5, 0.12, 2 * MAP_HZ, s * MAP_HX, PH + 0.06, 0, mats.concrete, 0xbab6ae);
+  }
+  for (let x = -34; x <= 34; x += 4) for (const z of [-MAP_HZ + 0.21, MAP_HZ - 0.21]) B(0.05, PH - 0.1, 0.012, x, PH / 2, z, mats.joint, 0x55504a);
+  for (let z = -22; z <= 22; z += 4) for (const x of [-MAP_HX + 0.21, MAP_HX - 0.21]) B(0.012, PH - 0.1, 0.05, x, PH / 2, z, mats.joint, 0x55504a);
 
   // ------------------------------------------------------------ helpers
   /** straight stair/ramp flight: stepped concrete solid (visual = collider), axis (ax,az) unit, rises n × riser */
@@ -67,23 +79,77 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     const g = new THREE.ExtrudeGeometry(sh, { depth: w, bevelEnabled: false }); g.translate(0, 0, -w / 2);
     batch.add(g, mat, P.M(x0, 0, z0, Math.atan2(-az, ax)), c);
   }
-  /** staggered sandbag wall from (x0,z0) to (x1,z1): rows × 0.22 m = half cover, collider along the line */
+  /** BGMI board ramp: a plank pair leaning on a container face. Visual = tilted boards + cleats on stilts; collider = fine steps under the plank (14 × 0.185 m) */
+  function boardRamp(x0: number, z0: number, ax: number, az: number, run: number, rise: number, w = 1.7) {
+    const n = 14, tread = run / n, riser = rise / n, ang = Math.atan2(rise, run), len = Math.hypot(run, rise);
+    for (let i = 0; i < n; i++) { const d = (i + 0.5) * tread; solid(x0 + ax * d, 0, z0 + az * d, ax ? tread : w, (i + 1) * riser, ax ? w : tread, 'ramp'); }
+    const cx = x0 + ax * run / 2, cz = z0 + az * run / 2, yaw = Math.atan2(-az, ax);
+    const base = P.M(cx, rise / 2 + riser * 0.5 + 0.02, cz, yaw, 0, 0);
+    const tilt = P.mul(base, P.M(0, 0, 0, 0, 0, ang));
+    for (const sd of [-1, 1]) batch.add(P.box(len, 0.05, w / 2 - 0.04), mats.wood, P.mul(tilt, P.M(0, 0, sd * (w / 4))), 0x9a8460);
+    for (let i = 1; i < 9; i++) batch.add(P.box(0.06, 0.04, w), mats.wood, P.mul(tilt, P.M(-len / 2 + i * len / 9, 0.04, 0)), 0x6e5a42);
+    for (const sd of [-1, 1]) batch.add(P.box(len, 0.1, 0.05), mats.wood, P.mul(tilt, P.M(0, -0.05, sd * (w / 2 - 0.03))), 0x5e4c38);
+    for (const e of [0.5, run - 0.5]) for (const sd of [-1, 1]) {
+      const h = e / run * rise + riser * 0.5;
+      batch.add(P.box(0.08, h, 0.08), mats.wood, P.M(x0 + ax * e + (az ? 0 : 0), h / 2, z0 + az * e, yaw).multiply(P.M(0, 0, sd * (w / 2 - 0.05))), 0x5e4c38);
+    }
+  }
+  /** staggered sandbag wall from (x0,z0) to (x1,z1): rows × 0.205 m (5 rows = 1.03 m crouch cover), collider along the line */
   function sandbags(x0: number, z0: number, x1: number, z1: number, rows = 5, y0 = 0) {
     const len = Math.hypot(x1 - x0, z1 - z0), ry = Math.atan2(x1 - x0, z1 - z0) - PI / 2, ux = (x1 - x0) / len, uz = (z1 - z0) / len, bl = 0.62;
     for (let r = 0; r < rows; r++) {
       const off = (r % 2) * bl / 2; const n = Math.ceil(len / bl);
       for (let i = 0; i < n; i++) {
-        const t = Math.min(len - bl / 2, i * bl + bl / 2 - off + (r % 2 ? 0 : 0)); if (t < 0.15) continue;
+        const t = Math.min(len - bl / 2, i * bl + bl / 2 - off); if (t < 0.15) continue;
         const sc = 0xb8a67a, v = range(rng, 0.82, 1.02);
-        batch.add(P.box(bl * 0.97, 0.21, 0.4), mats.concrete, P.M(x0 + ux * t, y0 + 0.11 + r * 0.205, z0 + uz * t, ry + range(rng, -0.05, 0.05)), new THREE.Color(sc).multiplyScalar(v));
+        batch.add(P.sandbagGeo(), mats.sandbag, P.M(x0 + ux * t, y0 + 0.105 + r * 0.2, z0 + uz * t, ry + range(rng, -0.07, 0.07), range(rng, -0.04, 0.04), range(rng, -0.05, 0.05)), new THREE.Color(sc).multiplyScalar(v * 1.05));
       }
     }
     P.footprint(k, (x0 + x1) / 2, (z0 + z1) / 2, len, 0.5, y0, rows * 0.205 + 0.03, ry, 'sandbags');
+    shapes.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, sx: Math.abs(x1 - x0) + 0.5, sz: Math.abs(z1 - z0) + 0.5, c: '#8a7c5c' });
   }
-  /** 1.1 m concrete low wall (crouch-peek cover) */
-  const lowWall = (x: number, z: number, len: number, yaw: number) => { B(len, 1.1, 0.3, x, 0.55, z, mats.concrete, 0xa8a49c, yaw); B(len + 0.1, 0.1, 0.4, x, 1.15, z, mats.concrete, 0x9c9890, yaw); P.footprint(k, x, z, len, 0.4, 0, 1.2, yaw, 'lowwall'); };
+  /** 1.1 m (crouch) or 1.6 m (stand) concrete low wall */
+  const lowWall = (x: number, z: number, len: number, yaw: number, h = 1.1) => {
+    B(len, h, 0.3, x, h / 2, z, mats.slab, 0xb4b0a8, yaw); B(len + 0.1, 0.1, 0.4, x, h + 0.05, z, mats.slab, 0xa6a29a, yaw);
+    chamfer(x, h + 0.005, z, len + 0.1, 0.2, yaw); wallJoints(x, z, len, h, 0.3, yaw);
+    if (len > 2.4) stencilWall(x, h * 0.55, z, 0.17, yaw, len);
+    P.footprint(k, x, z, len, 0.4, 0, h + 0.1, yaw, 'lowwall');
+    const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw)); shapes.push({ x, z, sx: c * len + s * 0.4, sz: s * len + c * 0.4, c: '#8a867e' });
+  };
   /** 2.4 m full-height concrete blast wall */
-  const blast = (x: number, z: number, len: number, yaw: number, stripe?: number) => { B(len, 2.4, 0.4, x, 1.2, z, mats.concrete, 0xaaa69e, yaw); B(len + 0.1, 0.12, 0.5, x, 2.46, z, mats.concrete, 0x969288, yaw); if (stripe) B(len + 0.02, 0.5, 0.42, x, 1.7, z, mats.paint, stripe, yaw); P.footprint(k, x, z, len, 0.5, 0, 2.5, yaw, 'blast'); };
+  const blast = (x: number, z: number, len: number, yaw: number, stripe?: number) => {
+    B(len, 2.4, 0.4, x, 1.2, z, mats.slab, 0xb0aca4, yaw); B(len + 0.1, 0.12, 0.5, x, 2.46, z, mats.slab, 0x9c988e, yaw);
+    chamfer(x, 2.405, z, len + 0.1, 0.26, yaw); wallJoints(x, z, len, 2.4, 0.4, yaw); stencilWall(x, 1.0, z, 0.21, yaw, len); B(len, 0.16, 0.5, x, 0.08, z, mats.slab, 0x9c988e, yaw); if (stripe) B(len + 0.02, 0.5, 0.42, x, 1.7, z, mats.paint, stripe, yaw);
+    P.footprint(k, x, z, len, 0.5, 0, 2.5, yaw, 'blast');
+    const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw)); shapes.push({ x, z, sx: c * len + s * 0.5, sz: s * len + c * 0.5, c: '#7c7a74' });
+  };
+  /** 45° rails along both top edges of a wall piece (reads as a chamfered cap) */
+  const chamfer = (x: number, y: number, z: number, len: number, off: number, yaw: number) => {
+    for (const sd of [-1, 1]) batch.add(P.box(len, 0.07, 0.07), mats.slab, P.mul(P.M(x, y, z, yaw), P.M(0, 0, sd * off, 0, PI / 4)), 0x9c988e);
+  };
+  /** vertical expansion joints every 3 m + ends, both faces */
+  const wallJoints = (x: number, z: number, len: number, h: number, th: number, yaw: number) => {
+    for (let u = -len / 2 + 0.01; u <= len / 2 + 0.001; u += Math.max(1.5, len / Math.max(1, Math.round(len / 3)))) for (const sd of [-1, 1])
+      batch.add(P.box(0.025, h - 0.05, 0.012), mats.joint, P.mul(P.M(x, 0, z, yaw), P.M(u, h / 2, sd * (th / 2 + 0.001))), 0x1e1c1a);
+  };
+  /** unit number stencil on both faces (each faces outward) */
+  const stencilWall = (x: number, y: number, z: number, th: number, yaw: number, len: number) => {
+    const lab = ['B01', 'B02', 'B03', 'C01', 'C02', 'A03'][Math.floor(rng() * 6)] as P.Label, w = Math.min(1.1, len * 0.4);
+    P.stencil(k, P.mul(P.M(x, y, z, yaw), P.M(len * 0.12, 0, th + 0.002)), w, lab, 0x2b2a28);
+    P.stencil(k, P.mul(P.M(x, y, z, yaw + PI), P.M(len * 0.12, 0, th + 0.002)), w, lab, 0x2b2a28);
+  };
+  /** exact 1.1 m cube crate (crouch cover); levels stack to 2.2 m */
+  const cube = (x: number, z: number, levels = 1, yaw = 0) => {
+    for (let l = 0; l < levels; l++) P.crate({ ...k, col: l === 0 ? col : dummyCol }, x, z, 1.1, 1.1, 1.1, yaw + l * 0.12, l * 1.1);
+    if (levels > 1) col.addBox(x, 0, z, 1.1, levels * 1.1, 1.1, 'crates');
+    shapes.push({ x, z, sx: 1.1, sz: 1.1, c: '#7a6a4e' });
+  };
+  const dummyCol = { addBox: () => 0 } as unknown as typeof col;
+  /** 2 × 2 drum block, `layers` × 0.88 m (2 layers = 1.76 m stand cover) */
+  const drums = (x: number, z: number, layers = 2, ry = 0) => {
+    for (let l = 0; l < layers; l++) for (const [ox, oz] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]] as const) put(pick(barrels), P.M(x + ox, l * 0.9, z + oz, rng() * 6));
+    P.footprint(k, x, z, 1.25, 1.25, 0, layers * 0.9, ry, 'drums'); shapes.push({ x, z, sx: 1.25, sz: 1.25, c: '#6a6a5e' });
+  };
   /** open-ended (doorless) 20 ft container to run through: two corrugated walls + roof + floor, hollow collider */
   function tunnelBox(x: number, z: number, yaw: number, color: number) {
     const L = P.clen(20), hw = P.CW / 2, c = Math.cos(yaw), sn = Math.sin(yaw), base = P.faded(color);
@@ -96,8 +162,7 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     }
     batch.add(P.box(L, 0.05, P.CW), mats.plate, P.mul(m, P.M(0, 0.03, 0)), 0x6a625a);
     batch.add(P.box(L, 0.05, P.CW), mats.paint, P.mul(m, P.M(0, P.CH - 0.03, 0)), base);
-    // colliders in world space: two long walls + roof deck (walkable top, hollow inside)
-    for (const sd of [-1, 1]) { const ox = -sn * sd * (hw - 0.1) , oz = -c * sd * (hw - 0.1); P.footprint(k, x + ox, z + oz, L, 0.2, 0, P.CH, yaw, 'container'); }
+    for (const sd of [-1, 1]) { const ox = -sn * sd * (hw - 0.1), oz = -c * sd * (hw - 0.1); P.footprint(k, x + ox, z + oz, L, 0.2, 0, P.CH, yaw, 'container'); }
     P.footprint(k, x, z, L, P.CW, P.CH - 0.1, 0.1, yaw, 'container');
     shapes.push({ x, z, sx: Math.abs(c) * L + Math.abs(sn) * P.CW, sz: Math.abs(sn) * L + Math.abs(c) * P.CW, c: '#' + new THREE.Color(color).getHexString() });
   }
@@ -107,254 +172,177 @@ export function buildDockyard(k: P.Kit, props: Props, scene: THREE.Scene, metreP
     const L = P.clen(ft), c = Math.abs(Math.cos(Y)), s = Math.abs(Math.sin(Y));
     shapes.push({ x: X, z, sx: c * L + s * P.CW, sz: s * L + c * P.CW, c: '#' + new THREE.Color(cols[0]).multiplyScalar(0.9).getHexString() });
   }
-  const HX = 14, HZ = 10, HH = 6.2, WT = 0.3, GY = 3.0;
+  const HX = 12, HZ = 8, HH = 7.2, WT = 0.3, GY = 3.4, DW = 1.2, DH = 3.0;
 
-  // ------------------------------------------------------------ CENTRE: warehouse (28 × 20 × 6.2), 4 doors, roof + 2 gantries
+  // ------------------------------------------------------------ CENTRE: warehouse (24 × 16 × 7.2), 4 doors 2.4 × 3.0, roof + 2 gantries
   {
-    const cl = mats.cladding, wc = 0xcdc3ae, hi = 0xdfe3e6, DW = 3;
-    // concrete floor slab
-    B(2 * HX - WT, 0.04, 2 * HZ - WT, 0, 0.02, 0, mats.concrete, 0xbfae90);
+    const cl = mats.cladding, wc = 0xcdc3ae, hi = 0xdfe3e6;
+    B(2 * HX - WT, 0.04, 2 * HZ - WT, 0, 0.02, 0, mats.floorIn, 0xd8d2c4);
+    D.warehouseShell(k, { HX, HZ, HH, WT, DH, DW, blue: BLUE, red: RED });
     for (const t of [-1, 1]) {
-      // north/south faces (door x −3…3) and west/east faces (door z −3…3)
+      // north/south faces (door x −DW…DW) and west/east faces (door z −DW…DW)
       for (const [a, b2] of [[-HX - WT / 2, -DW], [DW, HX + WT / 2]] as const) {
-        blk(a, b2, t * HZ - WT / 2, t * HZ + WT / 2, 0, HH, cl, wc, 'wall', '#8a929a');
+        blk(a, b2, t * HZ - WT / 2, t * HZ + WT / 2, 0, HH, cl, wc, 'wall', '#8a8a82');
         B(b2 - a - 0.2, HH - 0.6, 0.03, (a + b2) / 2, 0.6 + (HH - 0.6) / 2, t * (HZ - WT / 2 - 0.02), mats.liner, hi);
       }
-      blk(-DW, DW, t * HZ - WT / 2, t * HZ + WT / 2, 4.2, HH, cl, 0xb5ab94, 'wall');
+      blk(-DW, DW, t * HZ - WT / 2, t * HZ + WT / 2, DH, HH, cl, 0xb5ab94, 'wall');
       for (const [a, b2] of [[-HZ - WT / 2, -DW], [DW, HZ + WT / 2]] as const) {
-        blk(t * HX - WT / 2, t * HX + WT / 2, a, b2, 0, HH, cl, wc, 'wall', '#8a929a');
+        blk(t * HX - WT / 2, t * HX + WT / 2, a, b2, 0, HH, cl, wc, 'wall', '#8a8a82');
         B(0.03, HH - 0.6, b2 - a - 0.2, t * (HX - WT / 2 - 0.02), 0.6 + (HH - 0.6) / 2, (a + b2) / 2, mats.liner, hi);
       }
-      blk(t * HX - WT / 2, t * HX + WT / 2, -DW, DW, 4.2, HH, cl, 0xb5ab94, 'wall');
-      // door frames: painted jamb posts + hazard-hatch kick strips
-      for (const e of [-1, 1]) { B(0.3, 4.2, 0.4, e * DW, 2.1, t * HZ, mats.paint, 0x4e5a66); B(0.4, 4.2, 0.3, t * HX, 2.1, e * DW, mats.paint, 0x4e5a66); }
-      B(2 * DW, 0.5, 0.42, 0, 4.0, t * HZ, mats.paint, t < 0 ? BLUE : RED); B(0.42, 0.5, 2 * DW, t * HX, 4.0, 0, mats.paint, t < 0 ? BLUE : RED);
+      blk(t * HX - WT / 2, t * HX + WT / 2, -DW, DW, DH, HH, cl, 0xb5ab94, 'wall');
+      for (const e of [-1, 1]) { B(0.3, DH, 0.4, e * DW, DH / 2, t * HZ, mats.paint, 0x4e5a66); B(0.4, DH, 0.3, t * HX, DH / 2, e * DW, mats.paint, 0x4e5a66); }
+      B(2 * DW, 0.4, 0.42, 0, DH + 0.25, t * HZ, mats.paint, t < 0 ? BLUE : RED); B(0.42, 0.4, 2 * DW, t * HX, DH + 0.25, 0, mats.paint, t < 0 ? BLUE : RED);
     }
-    // portal columns on the outside break the long flat cladding
-    for (let i = -3; i <= 3; i++) for (const t of [-1, 1]) if (Math.abs(i * 4.67) > 3.6) B(0.34, HH, 0.22, i * 4.67, HH / 2, t * (HZ + 0.26), mats.paint, 0x4e5a66);
-    // concrete plinth band
-    for (const t of [-1, 1]) { B(2 * HX + 0.8, 0.9, 0.12, 0, 0.45, t * (HZ + 0.22), mats.concrete, 0xb4b0a8); B(0.12, 0.9, 2 * HZ + 0.4, t * (HX + 0.22), 0.45, 0, mats.concrete, 0xb4b0a8); }
+    for (let i = -2; i <= 2; i++) for (const t of [-1, 1]) if (Math.abs(i * 4.8) > 2.2) B(0.34, HH, 0.22, i * 4.8, HH / 2, t * (HZ + 0.26), mats.paint, 0x4e5a66);
+    for (const t of [-1, 1]) { B(2 * HX + 0.8, 0.9, 0.12, 0, 0.45, t * (HZ + 0.22), mats.slab, 0xb4b0a8); B(0.12, 0.9, 2 * HZ + 0.4, t * (HX + 0.22), 0.45, 0, mats.slab, 0xb4b0a8); }
     // roof slab with a 6 × 6 m open section over the centre
-    const roofC = 0xa89f8c, RT = 0.3, RX = HX + 0.2, RZ = HZ + 0.2, HOLE = 3;
-    const rp = (x0: number, x1: number, z0: number, z1: number) => { blk(x0, x1, z0, z1, HH - RT + 0.0, HH, cl, roofC, 'roof'); B(x1 - x0 - 0.1, 0.03, z1 - z0 - 0.1, (x0 + x1) / 2, HH - RT - 0.02, (z0 + z1) / 2, mats.liner, hi); };
+    const roofC = 0xc9c6bd, RT = 0.3, RX = HX + 0.2, RZ = HZ + 0.2, HOLE = 3;
+    const rp = (x0: number, x1: number, z0: number, z1: number) => { blk(x0, x1, z0, z1, HH - RT, HH, mats.roofing, roofC, 'roof'); B(x1 - x0 - 0.1, 0.03, z1 - z0 - 0.1, (x0 + x1) / 2, HH - RT - 0.02, (z0 + z1) / 2, mats.liner, hi); };
     rp(-RX, RX, -RZ, -HOLE); rp(-RX, RX, HOLE, RZ); rp(-RX, -HOLE, -HOLE, HOLE); rp(HOLE, RX, -HOLE, HOLE);
-    // kerb round the opening (visual) so it reads as a skylight well
-    for (const [cx, cz, sx2, sz2] of [[0, -HOLE, 2 * HOLE + 0.3, 0.3], [0, HOLE, 2 * HOLE + 0.3, 0.3], [-HOLE, 0, 0.3, 2 * HOLE], [HOLE, 0, 0.3, 2 * HOLE]] as const) B(sx2, 0.22, sz2, cx, HH + 0.11, cz, mats.concrete, 0xb4b0a8);
-    // parapet (1.1 m half cover); gaps at the four stair mouths
-    const par = (x0: number, x1: number, z0: number, z1: number) => { blk(x0, x1, z0, z1, HH, HH + 1.1, cl, 0xb8bec4, 'parapet'); B(x1 - x0 + 0.06, 0.08, z1 - z0 + 0.06, (x0 + x1) / 2, HH + 1.14, (z0 + z1) / 2, mats.concrete, 0x9c9890); };
+    for (const [cx, cz, sx2, sz2] of [[0, -HOLE, 2 * HOLE + 0.3, 0.3], [0, HOLE, 2 * HOLE + 0.3, 0.3], [-HOLE, 0, 0.3, 2 * HOLE], [HOLE, 0, 0.3, 2 * HOLE]] as const) B(sx2, 0.22, sz2, cx, HH + 0.11, cz, mats.slab, 0xb4b0a8);
+    // parapet (1.1 m half cover); gaps at the four stair mouths (x ±4.0…±6.5)
+    const par = (x0: number, x1: number, z0: number, z1: number) => { blk(x0, x1, z0, z1, HH, HH + 1.1, cl, 0xb8bec4, 'parapet'); B(x1 - x0 + 0.06, 0.08, z1 - z0 + 0.06, (x0 + x1) / 2, HH + 1.14, (z0 + z1) / 2, mats.slab, 0x9c9890); };
     for (const t of [-1, 1]) {
       const z0 = t * (HZ + 0.2) - (t > 0 ? 0.25 : 0), z1 = z0 + 0.25;
-      for (const [a, b2] of [[-HX - 0.2, -6.7], [-3.9, 3.9], [6.7, HX + 0.2]] as const) par(a, b2, z0, z1);
+      for (const [a, b2] of [[-HX - 0.2, -6.5], [-4.0, 4.0], [6.5, HX + 0.2]] as const) par(a, b2, z0, z1);
       par(t * (HX + 0.2) - (t > 0 ? 0.25 : 0), t * (HX + 0.2) + (t > 0 ? 0 : 0.25), -HZ - 0.2, HZ + 0.2);
     }
-    // roof furniture: AC units + a hatch block break the flat roof into fighting positions
-    putSolid('aircon', -9, -5.5, 0, 'aircon', HH); putSolid('aircon', 9, -5.5, 0, 'aircon', HH);
-    for (const sx of [-1, 1]) { blk(sx * 8 - 1.2, sx * 8 + 1.2, 4.6, 6.4, HH, HH + 1.5, cl, 0xb5ab94, 'hatch'); B(2.6, 0.08, 2.0, sx * 8, HH + 1.54, 5.5, mats.concrete, 0x8a8680); }
-    for (const sx of [-1, 1]) putSolid('crate1', sx * 11.5, 0.5, 0.2 * sx, 'crate', HH);
-    // stair flights up to the roof on the outside of both long faces (4 total, two per face)
+    D.roofDetail(k, HH, solid);
+    // roof furniture: AC units + hatch blocks break the flat roof into fighting positions
+    putSolid('aircon', -8.5, -4.6, 0, 'aircon', HH); putSolid('aircon', 8.5, -4.6, 0, 'aircon', HH);
+    for (const sx of [-1, 1]) { blk(sx * 8.2 - 1.1, sx * 8.2 + 1.1, 3.6, 5.2, HH, HH + 1.5, cl, 0xb5ab94, 'hatch'); B(2.4, 0.08, 1.8, sx * 8.2, HH + 1.54, 4.4, mats.slab, 0x8a8680); }
+    // stair flights to the roof on the outside of both long faces (4 total): 16 × 0.45 m rise, landing meets the parapet gap
     for (const t of [-1, 1]) for (const sx of [-1, 1]) {
       const z0 = t * (HZ + 0.2 + 1.1);
-      stairs(sx * (HX - 0.0), z0, -sx, 0, 15, HH / 15, 0.55, 2.2, mats.concrete, 0xa8a49c, 'stairs');
-      solid(sx * 4.875, 0, z0, 1.75, HH, 2.2, 'landing'); B(1.75, 0.12, 2.2, sx * 4.875, HH - 0.06, z0, mats.concrete, 0xa8a49c);
+      stairs(sx * 12.5, z0, -sx, 0, 16, HH / 16, 0.4, 2.0, mats.slab, 0xa8a49c, 'stairs');
+      solid(sx * 5.2, 0, z0, 1.8, HH, 2.0, 'landing'); B(1.8, 0.12, 2.0, sx * 5.2, HH - 0.06, z0, mats.slab, 0xa8a49c);
     }
-    // two gantries (y 3.0) inside along both long walls, stairs at each end, 1.1 m solid guard on the open edge
+    // two gantries (y 3.4) inside along both long walls, steep stairs at each end, 1.1 m solid guard on the open edge
     for (const t of [-1, 1]) {
-      const gz0 = t * (HZ - WT / 2 - 1.6), gz1 = t * (HZ - WT / 2), z0 = Math.min(gz0, gz1), z1 = Math.max(gz0, gz1);
-      blk(-9.8, 9.8, z0, z1, GY - 0.2, GY, mats.plate, 0x5a6066, 'gantry', '#5a6066');
-      const ez = t * (HZ - WT / 2 - 1.6);
-      blk(-9.8, 9.8, ez - 0.07, ez + 0.07, GY, GY + 1.1, mats.paint, 0xd9a800, 'rail');
-      for (let x = -9; x <= 9; x += 3) B(0.3, GY - 0.2, 0.3, x, (GY - 0.2) / 2, ez - t * 0.2, mats.paint, 0x6a7078);
-      for (const sx of [-1, 1]) { stairs(sx * (HX - WT / 2 - 0.05), t * (HZ - WT / 2 - 0.8), -sx, 0, 8, GY / 8, 0.5, 1.4, mats.plate, 0x5a6066, 'gstairs'); }
+      const gz0 = t * (HZ - WT / 2 - 1.5), gz1 = t * (HZ - WT / 2), z0 = Math.min(gz0, gz1), z1 = Math.max(gz0, gz1);
+      blk(-8.2, 8.2, z0, z1, GY - 0.2, GY, mats.plate, 0x5a6066, 'gantry', '#5a6066');
+      const ez = t * (HZ - WT / 2 - 1.5);
+      blk(-8.2, 8.2, ez - 0.07, ez + 0.07, GY, GY + 1.1, mats.paint, 0xd9a800, 'rail');
+      for (let x = -7.5; x <= 7.6; x += 3) B(0.3, GY - 0.2, 0.3, x, (GY - 0.2) / 2, ez - t * 0.2, mats.paint, 0x6a7078);
+      for (const sx of [-1, 1]) stairs(sx * 8.2, t * (HZ - WT / 2 - 0.75), sx, 0, 9, GY / 9, 0.4, 1.4, mats.plate, 0x5a6066, 'gstairs');
     }
-    // north half: two interior containers hold E–W angles; south half: racking, barrels, pallets
-    P.containerStack(k, -6, -4.3, 0, 20, 1, [0xc23a22], 1); P.containerStack(k, 6, -4.3, 0, 20, 1, [0x1f6fb2], 2);
-    shapes.push({ x: -6, z: -4.3, sx: 6.1, sz: 2.5, c: '#c23a22' }, { x: 6, z: -4.3, sx: 6.1, sz: 2.5, c: '#1f6fb2' });
+    // two parallel interior containers (peek lanes: 3.2 m N–S gap on the centre line, 8.9 m hall to the south) + crate stacks 1.1 / 2.2
+    P.containerStack(k, -4.6, -3.2, 0, 20, 1, [0x8a4a32], 1); P.containerStack(k, 4.6, -3.2, 0, 20, 1, [0x4a5a64], 2);
+    shapes.push({ x: -4.6, z: -3.2, sx: 6.1, sz: 2.5, c: '#8a4a32' }, { x: 4.6, z: -3.2, sx: 6.1, sz: 2.5, c: '#4a5a64' });
+    // centre pickup point (M249-style spot): 2 crates + 1 stacked on the centre line, painted square on the slab
+    cube(0, -0.6, 2); cube(0, 0.6, 2); B(2.4, 0.01, 2.4, 0, 0.05, 0, mats.marking, 0xf2d13c);
     for (const sx of [-1, 1]) {
-      for (let i = 0; i < 2; i++) {
-        const rx = sx * (6.5 + i * 3.4), rz = 7.7;
-        for (const s of [-1, 1]) for (const t of [-1, 1]) B(0.12, 3.6, 0.12, rx + s * 1.5, 1.8, rz + t * 0.5, mats.paint, 0xd06a1e);
-        for (const y of [0.15, 1.45, 2.75]) { for (const t of [-1, 1]) B(3.1, 0.12, 0.08, rx, y, rz + t * 0.5, mats.paint, 0x2d5a8a); B(3.0, 0.03, 1.0, rx, y + 0.06, rz, mats.wood, 0xcbbda4);
-          for (const o of [-0.8, 0.8]) put('carton', P.M(rx + o, y + 0.07, rz + range(rng, -0.1, 0.1), range(rng, -0.1, 0.1))); }
-        solid(rx, 0, rz, 3.2, 3.6, 1.2, 'rack');
-      }
-      barrelPallet(sx * 11.5, -7.5, 0.3); barrelPallet(sx * 12.2, 3.6, 0); cementPallet(sx * 2.6, 7.6, 0.1, 6); crateStack(sx * 2.2, -7.8, 0.2);
-      put('floodHead', P.mul(P.M(sx * (HX - WT / 2 - 0.1), 5.2, 0, -sx * PI / 2), P.M(0, 0, 0, 0, 0.35)));
+      cube(sx * 8.6, 4.4, 1); cube(sx * 8.6, 5.6, 2); cube(sx * 3.4, 5.2, 1); cube(sx * 3.4, 6.5, 1);
+      drums(sx * 10.6, -5.6, 1); drums(sx * 10.4, 1.8, 2);
+      put('floodHead', P.mul(P.M(sx * (HX - WT / 2 - 0.1), 5.6, 0, -sx * PI / 2), P.M(0, 0, 0, 0, 0.35)));
     }
-    crateStack(0.2, 0.2, 0.3); putSolid('crate2', -2.0, -1.2, 0.5, 'crate'); putSolid('crate2', 1.9, 1.5, 0.2, 'crate'); putSolid('ibc', 0.4, -2.4, 0);
-    // landmark band + banners
     B(2 * HX + 0.8, 0.5, 0.1, 0, HH - 0.7, -(HZ + 0.42), mats.paint, 0xe0d9c8);
-    P.stencil(k, P.M(0, HH - 0.7, -(HZ + 0.5), PI), 6, 'ZONE C', 0x2a2a2a);
+    P.stencil(k, P.M(0, HH - 0.7, -(HZ + 0.5), PI), 5, 'ZONE C', 0x2a2a2a);
   }
 
-  // ------------------------------------------------------------ both halves: bases, yards, plaza, south lane (west authored, east mirrored)
+  // ------------------------------------------------------------ both halves (west authored, east mirrored)
   const teamSpawns: [number, number][] = [];
   const sym = (fn: (s: number, X: (x: number) => number, team: number) => void) => { for (const s of [1, -1]) fn(s, (x: number) => (s > 0 ? x : -x), s > 0 ? BLUE : RED); };
   sym((s, X, team) => {
     /** mirrored axis-aligned solid (bounds given in west coordinates) */
     const W = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, mat: THREE.Material, c: THREE.ColorRepresentation, tag = 'wall', mini?: string) =>
       s > 0 ? blk(x0, x1, z0, z1, y0, y1, mat, c, tag, mini) : blk(-x1, -x0, z0, z1, y0, y1, mat, c, tag, mini);
-    const crate = (x: number, z: number, ry: number) => crateStack(X(x), z, s * ry);
     const bagWall = (x0: number, z0: number, x1: number, z1: number, rows = 5, y0 = 0) => sandbags(X(x0), z0, X(x1), z1, rows, y0);
-    const WALL = 0xd2cbbb, stripe = team;
+    const ramp = (x0: number, z0: number, ax: number, az: number, run: number, rise: number) => boardRamp(X(x0), z0, s * ax, az, run, rise);
+    const WALL = 0xbfbbb2;
 
-    // ---- spawn base: 8 × 14 block house, 3 exits (centre door east + two side doors N/S), team stripe + banners
-    const bx0 = -45.6, bx1 = -37.6, bz0 = -7, bz1 = 7, BH = 3.4, T = 0.3;
-    W(bx0, bx0 + T, bz0, bz1, 0, BH, mats.concrete, WALL, 'wall', '#aaa'); // back wall
-    W(bx1 - T, bx1, bz0, -1.7, 0, BH, mats.concrete, WALL, 'wall', '#aaa'); W(bx1 - T, bx1, 1.7, bz1, 0, BH, mats.concrete, WALL, 'wall', '#aaa'); W(bx1 - T, bx1, -1.7, 1.7, 2.6, BH, mats.concrete, WALL, 'wall');
+    // ---- spawn house 8 (x) × 10 (z) × 4.2 m: back wall at the perimeter, centre door east, two side doors (N/S), team band + banners
+    const bx0 = -37.5, bx1 = -29.5, bz0 = -5, bz1 = 5, BH = DIMS.houseH, T = 0.3;
+    W(bx0, bx0 + T, bz0, bz1, 0, BH, mats.plaster, WALL, 'wall', '#9a968c');
+    W(bx1 - T, bx1, bz0, -1.2, 0, BH, mats.plaster, WALL, 'wall', '#9a968c'); W(bx1 - T, bx1, 1.2, bz1, 0, BH, mats.plaster, WALL, 'wall', '#9a968c'); W(bx1 - T, bx1, -1.2, 1.2, DH, BH, mats.plaster, WALL, 'wall');
     for (const t of [-1, 1]) {
       const zz0 = t < 0 ? bz0 : bz1 - T, zz1 = t < 0 ? bz0 + T : bz1;
-      W(bx0, -43.0, zz0, zz1, 0, BH, mats.concrete, WALL, 'wall', '#aaa'); W(-40.4, bx1, zz0, zz1, 0, BH, mats.concrete, WALL, 'wall', '#aaa'); W(-43.0, -40.4, zz0, zz1, 2.5, BH, mats.concrete, WALL, 'wall');
+      W(bx0, -34.6, zz0, zz1, 0, BH, mats.plaster, WALL, 'wall', '#9a968c'); W(-32.2, bx1, zz0, zz1, 0, BH, mats.plaster, WALL, 'wall', '#9a968c'); W(-34.6, -32.2, zz0, zz1, DH, BH, mats.plaster, WALL, 'wall');
     }
-    W(bx0 - 0.15, bx1 + 0.15, bz0 - 0.15, bz1 + 0.15, BH, BH + 0.25, mats.concrete, 0x8c8880, 'roof'); // roof slab + overhang
-    // team colour: painted band under the roof line + door surrounds + two vertical banners flanking the centre door
-    for (const t of [-1, 1]) { B(8.6, 0.55, 0.06, X(-41.6), BH - 0.5, t * (bz1 + 0.17), mats.paint, team); }
-    B(0.06, 0.55, 14.4, X(bx1 + 0.17), BH - 0.5, 0, mats.paint, team);
-    for (const t of [-1, 1]) { B(0.05, 2.4, 1.1, X(bx1 + 0.15), 1.6, t * 3.0, mats.paint, team); B(0.06, 0.3, 1.1, X(bx1 + 0.16), 0.5, t * 3.0, mats.paint, 0xe8e0cc); }
-    // interior dressing: ammo + supply crates, shelving, fuel cans, a cot-height table
-    putSolid('ubox1', X(-44.9), -5.8, s * PI / 2); putSolid('ubox2', X(-44.9), 5.6, s * PI / 2); putSolid('crate1', X(-44.4), -4.6, 0.2); putSolid('crate1', X(-44.4), 4.4, -0.2);
-    put('jerry', P.M(X(-43.6), 0, -6.2, 1)); put('jerry', P.M(X(-43.3), 0, -6.4, 2)); put('oiltin', P.M(X(-43.6), 0, 6.3, 0));
-    cartonPallet(X(-39.0), -5.4, 0.3 * s); cartonPallet(X(-39.0), 5.4, -0.3 * s);
-    B(1.4, 0.12, 0.7, X(-44.9), 0.8, 0, mats.wood, 0x8a7a62); B(0.1, 0.8, 0.6, X(-44.4), 0.4, 0.15, mats.wood, 0x6a5a48); solid(X(-44.9), 0, 0, 1.4, 0.9, 0.7, 'table');
-    for (const [zz, ry2] of [[-2.2, 0], [2.2, 0]] as const) put('barrel2', P.M(X(-44.9), 0, zz, ry2));
-    // blast wall in front of the centre door: no sightline into the base from the plaza, exits open round both ends
-    W(-34.9, -34.5, -4.4, 4.4, 0, 2.6, mats.concrete, 0xa8a49c, 'blast', '#808890'); W(-34.95, -34.45, -4.4, 4.4, 1.5, 2.0, mats.paint, team, 'stripe');
-    for (const t of [-1, 1]) lowWall(X(-36.0), t * 6.2, 2.6, 0); // low walls tighten the two corner exits
-    // spawn points (inside, none in line with the centre door)
-    for (const [px, pz] of [[-43.0, -3.6], [-43.0, 3.6], [-41.4, -4.4], [-41.4, 4.4], [-43.4, 0.2]] as const) teamSpawns.push([X(px), pz]);
+    W(bx0 - 0.15, bx1 + 0.15, bz0 - 0.15, bz1 + 0.15, BH, BH + 0.2, mats.plaster, 0xb8b2a4, 'roof');
+    B(bx1 - bx0 + 0.3, 0.05, bz1 - bz0 + 0.3, X((bx0 + bx1) / 2), BH + 0.225, 0, mats.roofing, 0xc9c6bd);
+    D.houseShell(k, { cx: X((bx0 + bx1) / 2), BH, DH, team, mirror: s, doorX: X(-33.4) });
+    for (const t of [-1, 1]) B(8.6, 0.5, 0.06, X(-33.5), BH - 0.45, t * (bz1 + 0.17), mats.paint, team);
+    B(0.06, 0.5, 10.4, X(bx1 + 0.17), BH - 0.45, 0, mats.paint, team);
+    for (const t of [-1, 1]) { B(0.05, 2.2, 1.0, X(bx1 + 0.15), 1.5, t * 2.6, mats.paint, team); B(0.06, 0.3, 1.0, X(bx1 + 0.16), 0.5, t * 2.6, mats.paint, 0xe8e0cc); }
+    // interior dressing
+    putSolid('ubox1', X(-36.8), -4.2, s * PI / 2); putSolid('ubox2', X(-36.8), 4.0, s * PI / 2); putSolid('crate1', X(-36.4), -2.8, 0.2); putSolid('crate1', X(-36.4), 2.6, -0.2);
+    put('jerry', P.M(X(-35.6), 0, -4.4, 1)); put('oiltin', P.M(X(-35.6), 0, 4.4, 0));
+    B(1.2, 0.12, 0.7, X(-36.8), 0.8, 0, mats.wood, 0x8a7a62); B(0.1, 0.8, 0.6, X(-36.4), 0.4, 0.15, mats.wood, 0x6a5a48); solid(X(-36.8), 0, 0, 1.2, 0.9, 0.7, 'table');
+    // 2.4 m blast wall in front of the centre door (no sightline into the spawn); exits open round both ends
+    W(-27.35, -26.95, -2.2, 2.2, 0, DIMS.blastH, mats.slab, 0xb0aca4, 'blast', '#7c7a74'); W(-27.4, -26.9, -2.2, 2.2, 1.4, 1.9, mats.paint, team, 'stripe');
+    // spawn points inside (none in line with the centre door)
+    for (const [px, pz] of [[-33.2, -3.2], [-33.2, 3.2], [-31.6, -3.6], [-31.6, 3.6], [-34.4, 0.2]] as const) teamSpawns.push([X(px), pz]);
 
-    // ---- plaza between base and warehouse: sandbag nest, crate clusters, low walls, barrel pallets (cover every ≤ 12 m)
-    bagWall(-24.5, -3.2, -24.5, 3.2); bagWall(-24.5, -3.2, -22.6, -3.2, 3); bagWall(-24.5, 3.2, -22.6, 3.2, 3);
-    crate(-29.5, -7.4, 0.1); crate(-29.5, 7.4, -0.1); lowWall(X(-21), -8.2, 3.6, 0); lowWall(X(-21), 8.2, 3.6, 0);
-    barrelPallet(X(-18.5), -3.9, 0.2); barrelPallet(X(-18.5), 3.9, -0.2); tyrePile(X(-30.5), -10.4); tyrePile(X(-30.5), 10.4);
-    P.jersey(k, X(-27.5), -2.9, PI / 2 * s); P.jersey(k, X(-27.5), 2.9, PI / 2 * s);
-    blast(X(-22.5), -11.0, 4.0, 0, team); blast(X(-22.5), 11.0, 4.0, 0, team);
+    // ---- front of the house: 20 ft containers on the z axis with BGMI board ramps leaning on their outer ends
+    cont(s, -23.5, -6.5, PI / 2, 20, 1, [WARM[1]], 0); cont(s, -23.5, 6.5, PI / 2, 20, 1, [WARM[0]], 1);
+    ramp(-23.5, -14.1, 0, 1, 4.6, DIMS.ctn[2]); ramp(-23.5, 14.1, 0, -1, 4.6, DIMS.ctn[2]);
+    // plaza between the containers and the hall: two 1.1 m crates with a 2.7 m gap, stand-height wall pieces beside the door lane
+    cube(X(-17.8), -1.9, 1, 0.1); cube(X(-17.8), 1.9, 1, -0.1); lowWall(X(-15.4), -5.6, 2.8, PI / 2, 1.6); lowWall(X(-15.4), 5.6, 2.8, PI / 2, 1.6);
+    cube(X(-30.5), -7.6, 1, 0.2); cube(X(-30.5), 7.6, 2, -0.2);
 
-    // ---- NORTH LANE: container yard (1–2 high, a doorless run-through, ramps to tops, offset cover breaks the long line)
-    cont(s, -28, -16.4, 0, 40, 2, [0x1f6fb2, 0xc23a22], 0);
-    cont(s, -12.5, -17.2, 0, 20, 1, [0xe07a1e], 1);
-    cont(s, -30, -29.2, 0, 40, 1, [0x3f7f4a], 2);
-    cont(s, -16, -27.4, PI / 2, 20, 1, [0xc23a22], 3);
-    cont(s, -21, -22.4, PI / 2, 20, 1, [0x1f8f9a], 0);
-    cont(s, -8, -27.8, 0.04, 20, 2, [0xd9a21b, 0x8c4a2a], 1);
-    if (s > 0) tunnelBox(-37.5, -17.5, PI / 2, 0xb04a2a); else tunnelBox(37.5, -17.5, PI / 2, 0x2a6a9a);
-    // ramps up to container tops (rise 2.59): from the lane onto the 1-high boxes
-    stairs(X(-18.8), -17.2, s * 1, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp'); // up onto the 20 ft box at x −12.5 (top y 2.59)
-    stairs(X(-20.6), -29.2, -s, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp'); // on to the 40 ft green box
-    cratePile(X(-33), -12.4);
-    barrelPallet(X(-5), -22, 0.4); barrelPallet(X(-13.5), -32.0, 0.1); cementPallet(X(-3.6), -30.5, 0.2, 6); tyrePile(X(-21.5), -32.2);
-    P.jersey(k, X(-37), -24, PI / 2); P.jersey(k, X(-37), -27.2, PI / 2 * 1.04); P.jersey(k, X(-3), -16.8, 0.1);
-    lowWall(X(-9.8), -23.5, 3.2, PI / 2);
+    // ---- NORTH lane (z < 0): lane A 8.8 m (z −8…−16.8) in front of the hall, lane B 6.8 m (z −19.8…−26) behind the container row
+    cont(s, -21, -18.2, 0, 40, 1, [WARM[2]], 2); ramp(-9.9, -18.2, -1, 0, 4.8, DIMS.ctn[2]);
+    cont(s, -33.2, -17.6, 0, 20, 2, [WARM[3], WARM[5]], 3);
+    cont(s, -8.5, -22.6, 0, 20, 1, [WARM[4]], 1);
+    if (s > 0) tunnelBox(-33.6, -22.9, 0, 0x6a5a3a); else tunnelBox(33.6, -22.9, 0, 0x3a5a6a);
+    cube(X(-10.5), -10.9, 2, 0.3); cube(X(-6), -11.4, 2, -0.2); drums(X(-6.4), -14.4, 2); drums(X(-17), -12.6, 2); lowWall(X(-31), -11.4, 3.0, 0, 1.1);
+    drums(X(-27.5), -23.4, 2); cube(X(-16), -23.6, 1, 0.2); cube(X(-14.7), -23.3, 1, 0.0);
+    P.jersey(k, X(-3.6), -17.4, 0.0); shapes.push({ x: X(-3.6), z: -17.4, sx: 3, sz: 0.6, c: '#8a867e' });
 
-    // ---- SOUTH LANE: watchtower + sandbag nests + timber house
-    // watchtower: 4 legs, deck y 4.8 with sandbag parapet, canopy, stairs up the west side
-    {
-      const tx0 = -22.2, tx1 = -17.2, tz0 = 21.5, tz1 = 26.5, DY = 4.8;
-      for (const lx of [tx0 + 0.3, tx1 - 0.3]) for (const lz of [tz0 + 0.3, tz1 - 0.3]) { W(lx - 0.25, lx + 0.25, lz - 0.25, lz + 0.25, 0, DY, mats.wood, 0x6e5a42, 'leg'); }
-      for (const lz of [tz0 + 0.3, tz1 - 0.3]) for (const sg of [-1, 1]) { const dx = tx1 - tx0 - 0.6, dy = 3.6; batch.add(P.box(Math.hypot(dx, dy) - 0.2, 0.14, 0.12), mats.wood, P.M(X((tx0 + tx1) / 2), 2.6, lz, 0, 0, sg * Math.atan2(dy, dx) * s), 0x5e4c38); }
-      W(tx0, tx1, tz0, tz1, DY - 0.25, DY, mats.wood, 0x85705a, 'deck', '#6e5a42');
-      bagWall(tx0 + 0.25, tz0 + 0.25, tx1 - 0.25, tz0 + 0.25, 5, DY); bagWall(tx0 + 0.25, tz1 - 0.25, tx1 - 0.25, tz1 - 0.25, 5, DY);
-      bagWall(tx1 - 0.25, tz0 + 0.25, tx1 - 0.25, tz1 - 0.25, 5, DY); bagWall(tx0 + 0.25, tz0 + 0.25, tx0 + 0.25, 22.3, 5, DY); bagWall(tx0 + 0.25, 24.1, tx0 + 0.25, tz1 - 0.25, 5, DY);
-      for (const lx of [tx0 + 0.15, tx1 - 0.15]) for (const lz of [tz0 + 0.15, tz1 - 0.15]) B(0.14, 2.6, 0.14, X(lx), DY + 1.3 + 0.9, lz, mats.wood, 0x5e4c38);
-      W(tx0 - 0.3, tx1 + 0.3, tz0 - 0.3, tz1 + 0.3, DY + 2.9, DY + 3.1, mats.paint, 0x7a7468, 'canopy'); // metal canopy
-      W(tx0 - 0.4, tx1 + 0.4, tz0 - 0.1, tz0 + 0.1, DY + 2.6, DY + 3.0, mats.paint, team, 'band');
-      stairs(X(-29.4), 23.2, s * 1, 0, 12, DY / 12, 0.6, 1.7, mats.wood, 0x85705a, 'tstairs');
-      B(0.1, 1.2, 8, X(-26), DY / 2 + 1.1, 24.1 - 0.9, mats.wood, 0x6e5a42); // handrail visual (stairs side)
-      shapes.push({ x: X((tx0 + tx1) / 2), z: 24, sx: tx1 - tx0, sz: 5, c: '#7a644a' });
-    }
-    // timber house (enterable, 3 openings)
-    {
-      const hx0 = -34.5, hx1 = -28.5, hz0 = 15.5, hz1 = 21, HT = 0.25, HHt = 2.8, wood = 0x9a8c74;
-      W(hx0, hx0 + HT, hz0, 17.4, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); W(hx0, hx0 + HT, 18.6, hz1, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); // window gap west (legs too, sill below)
-      W(hx0, hx0 + HT, 17.4, 18.6, 0, 1.0, mats.wood, wood, 'sill'); W(hx0, hx0 + HT, 17.4, 18.6, 2.0, HHt, mats.wood, wood, 'lintel');
-      W(hx1 - HT, hx1, hz0, 17.3, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); W(hx1 - HT, hx1, 19.1, hz1, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); W(hx1 - HT, hx1, 17.3, 19.1, 2.3, HHt, mats.wood, wood, 'lintel'); // east door
-      W(hx0, -32.2, hz0, hz0 + HT, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); W(-30.8, hx1, hz0, hz0 + HT, 0, HHt, mats.wood, wood, 'wall', '#8a7a62'); W(-32.2, -30.8, hz0, hz0 + HT, 2.3, HHt, mats.wood, wood, 'lintel'); // north door
-      W(hx0, hx1, hz1 - HT, hz1, 0, HHt, mats.wood, wood, 'wall', '#8a7a62');
-      W(hx0 - 0.4, hx1 + 0.4, hz0 - 0.4, hz1 + 0.4, HHt, HHt + 0.2, mats.wood, 0x6c5a44, 'roof');
-      for (const px of [hx0, hx1 - 0.05]) for (let z = hz0 + 0.6; z < hz1; z += 1.3) B(0.08, HHt, 0.1, X(px + 0.1), HHt / 2, z, mats.wood, 0x6e5a42);
-      putSolid('crate1', X(-32.3), 19.9, 0.3); putSolid('crate1', X(-30.2), 20.0, 0.1, 'crate'); put('trashbag', P.M(X(-33.5), 0, 20.4, 1));
-      B(0.9, 0.9, 0.9, X(-29.4), 0.45, 15.9, mats.wood, 0x8a7a62); // crate by door visual
-    }
-    bagWall(-24, 14.2, -24, 18.4); bagWall(-24, 18.4, -26.2, 18.4, 3); bagWall(-35, 26.6, -31, 26.6); bagWall(-9, 17.4, -5.4, 17.4); bagWall(-5.4, 17.4, -5.4, 19.8, 3);
-    crate(-28.8, 29.6, 0.2); crate(-13.8, 29.5, -0.1); crate(-9, 24.5, 0.3); crate(-24, 12.4, -0.1); cratePile(X(-14.6), 16.4);
-    cont(s, -34, 30.6, 0, 20, 1, [0x2a5f8f], 3); stairs(X(-27.7), 30.6, -s, 0, 6, 0.4318, 0.55, 1.8, mats.plate, 0x6a625a, 'ramp');
-    cont(s, -12.5, 24.8, PI / 2, 20, 1, [0x1f6fb2], 0);
-    barrelPallet(X(-17.4), 31, 0.2); barrelPallet(X(-6.5), 30.5, -0.2); tyrePile(X(-27), 32.2); tyrePile(X(-13), 14.2); cementPallet(X(-3), 27.6, 0, 6); barrelPallet(X(-31), 12.8, 0.4);
-    P.jersey(k, X(-20), 15.2, 0); P.jersey(k, X(-10), 21.2, PI / 2); lowWall(X(-3.6), 14.2, 3.4, 0);
-    putSolid('hydrant', X(-35.5), 12.2, 0); putSolid('trash', X(-40), 10.5, s * 0.4);
+    // ---- SOUTH lane (z > 0): train-carriage style 40 ft run, 2-high stack, sandbag nests and barrel blocks
+    cont(s, -17.5, 18.6, 0, 40, 1, [WARM[5]], 0); ramp(-7.0, 18.6, -1, 0, 4.4, DIMS.ctn[2]);
+    cont(s, -31.5, 17.8, 0, 20, 2, [WARM[1], WARM[2]], 1);
+    cont(s, -6.5, 22.8, 0, 20, 1, [WARM[3]], 3);
+    cube(X(-12), 12.8, 2, 0.1); cube(X(-12), 14.0, 2, -0.2); blast(X(-26), 21.4, 2.8, PI / 2, team); drums(X(-6.2), 14.4, 2); lowWall(X(-31), 11.8, 3.0, 0, 1.6);
+    bagWall(-9, 13.4, -9, 11.6, 5); bagWall(-9, 13.4, -6.4, 13.4, 5); drums(X(-9), 17.0, 2); cube(X(-20.5), 11.2, 2, 0.1); cube(X(-20.5), 12.4, 2, -0.1); cube(X(-6), 11.4, 2, 0.2); lowWall(X(-27), 12.9, 5.0, 0, 1.6); cube(X(-28.6), -18.2, 2, 0.1);
+    cube(X(-36), 24.0, 1, 0.0); tyrePile(X(-14.8), 23.4); tyrePile(X(-3.4), 22.8);
+    putSolid('hydrant', X(-36.6), 8.4, 0); putSolid('trash', X(-36.4), -11.0, s * 0.4);
     // masts (flood heads) at each end
-    for (const [mx, mz, ry] of [[-44.6, -12.4, PI / 2], [-44.6, 12.4, PI / 2], [-25.8, -32.8, 0], [-25.8, 32.6, PI]] as const) mast(X(mx), mz, s > 0 ? ry : -ry);
+    for (const [mx, mz, ry] of [[-36.6, -10.6, PI / 2], [-36.6, 10.6, PI / 2], [-18, -25.0, 0], [-18, 25.0, PI]] as const) mast(X(mx), mz, s > 0 ? ry : -ry);
   });
-  // central cover outside the warehouse side doors (breaks N/S alley sightlines at x = 0)
-  for (const t of [-1, 1]) { crateStack(t * 1.1, t * 14.6, 0.2 * t); crateStack(t * -2.4, t * 15.6, -0.1); }
-  P.containerStack(k, 0, -23, PI / 2, 20, 2, [0x6b6f74, 0xc23a22], 2); shapes.push({ x: 0, z: -23, sx: 2.5, sz: 6.1, c: '#6b6f74' });
-  sandbags(-2.5, 28, 2.5, 28, 5); sandbags(-2.5, 28, -2.5, 25.5, 3); sandbags(2.5, 28, 2.5, 25.5, 3);
-  P.jersey(k, -6, -31, 0); P.jersey(k, 6, -31, 0); barrelPallet(0, -31.6, 0.1); tyrePile(0, 20);
-  for (const [x, z] of [[-9.6, -12.8], [9.6, -12.8]] as const) put('floodStand', P.M(x, 0, z, PI));
+  // central cover outside the hall's N/S doors (3.6 m door lane) and the lane break at x = 0
+  for (const t of [-1, 1]) { cube(-2.3, t * 10.4, 2, 0.1 * t); cube(2.3, t * 10.4, 1, -0.1 * t); }
+  P.containerStack(k, 0, -20.6, PI / 2, 20, 2, [0x6b6f74, 0x8a4a32], 2); shapes.push({ x: 0, z: -20.6, sx: 2.5, sz: 6.1, c: '#6b6f74' });
+  P.containerStack(k, 0, 20.6, PI / 2, 20, 2, [0x5a6a3a, 0x7a6a48], 1); shapes.push({ x: 0, z: 20.6, sx: 2.5, sz: 6.1, c: '#5a6a3a' });
+  P.jersey(k, -6, -25, 0); P.jersey(k, 6, -25, 0); drums(0, -24.4, 2); drums(0, 24.4, 1);
 
   // ------------------------------------------------------------ grime decals
   const stain = (x: number, z: number, kind: number, s: number, ry = rng() * PI * 2, y = 0.03) =>
     batch.add(P.quad(s, s, stainUV(kind)), mats.stain, P.mul(P.M(x, y, z, ry), P.M(0, 0, 0, 0, -PI / 2)));
-  for (const [x, z] of [[-30, 1.2], [30, -1.4], [-22, -4.4], [22, 4.4], [-16, 0], [16, 0]] as const) stain(x + range(rng, -1, 1), z, 0, range(rng, 1.4, 2.6));
-  for (const [x, z] of [[-26, 0], [26, 0], [-40, 3], [40, -3]] as const) stain(x, z, 1, range(rng, 3, 4.5), range(rng, -0.2, 0.2) + (rng() < 0.5 ? 0 : PI));
-  for (const [x, z] of [[-28, -14], [28, -14], [-12, -15], [12, -15], [-30, -27], [30, -27]] as const) stain(x + range(rng, -2, 2), z, 2, range(rng, 1.6, 2.8));
-  for (const [x, z, ry] of [[-34, 3.6, PI / 2], [34, -3.6, -PI / 2], [-20, 2, 0.4], [20, -2, 2.6]] as const) stain(x, z, 3, range(rng, 4, 6), ry);
-  for (let i = 0; i < 18; i++) { const x = range(rng, -42, 42), z = (rng() < 0.5 ? -1 : 1) * range(rng, 7, 31); if (!col.blocked(x, z, 0.8)) stain(x, z, i % 3 === 0 ? 2 : 0, range(rng, 0.8, 1.8)); }
+  for (const [x, z] of [[-24, 1.2], [24, -1.4], [-18, -2.4], [18, 2.4]] as const) stain(x + range(rng, -1, 1), z, 0, range(rng, 1.4, 2.6));
+  for (const [x, z] of [[-20, 0], [20, 0], [-34, 2]] as const) stain(x, z, 1, range(rng, 3, 4.5), range(rng, -0.2, 0.2) + (rng() < 0.5 ? 0 : PI));
+  for (const [x, z] of [[-22, -14], [22, -14], [-12, -13], [12, -13], [-22, 14], [22, 14]] as const) stain(x + range(rng, -2, 2), z, 2, range(rng, 1.6, 2.8));
+  for (let i = 0; i < 14; i++) { const x = range(rng, -35, 35), z = (rng() < 0.5 ? -1 : 1) * range(rng, 5, 24); if (!col.blocked(x, z, 0.8)) stain(x, z, i % 3 === 0 ? 2 : 0, range(rng, 0.8, 1.8)); }
 
   buildBackdrop(k, scene);
 
   // team-side bot routes (authored for the WEST team, east mirrors x). Straight legs, verified by __qa.routes().
   const routes: [number, number][][] = [
-    // 0 centre: base door → plaza (round the sandbag nest) → warehouse west door → through the hall → east door
-    [[-41, 0], [-36.4, 0], [-36.4, -5.4], [-33, -5.4], [-28, -5.4], [-21, -5.4], [-16, -5.4], [-16, -1], [-8, 0], [-4, 3.6], [4, 3.6], [8, 0], [15, 0]],
-    // 1 north: side door → tunnel-free alley under the container yard → past the hall's north door
-    [[-41.7, -4.6], [-41.7, -9.4], [-36, -11.6], [-30, -12.6], [-20, -13.6], [-12, -13.6], [-6, -13.6], [0, -13.0], [8, -13.0], [16, -14]],
-    // 2 south: side door → plaza edge → flank past the sandbag nests
-    [[-41.7, 4.6], [-41.7, 9.0], [-36, 9.8], [-27, 9.8], [-19, 10.4], [-10, 10.8], [-8, 13.2], [0, 13.2], [8, 13.2], [14, 12]],
-    // 3 roof: plaza → north stair flight → roof landing → roof (parapet gap) → across to the far side
-    [[-36.4, -5.4], [-33, -5.4], [-29.5, -9.6], [-19, -9.6], [-17, -11.3], [-6, -11.3], [-4.9, -11.3], [-4.9, -8.4], [-3, -7], [3, -7], [8, -7]],
-    // 4 watchtower: west of the timber house, up the wooden stairs to the sandbagged deck
-    [[-36.4, 5.4], [-33, 5.4], [-30, 9.6], [-37, 10.6], [-37, 24], [-31, 24], [-29.6, 23.2], [-24, 23.2], [-19.6, 24]],
-    // 5 container yard: tunnel run-through → corridor between the stacks → alley → centre
-    [[-41.7, -4.6], [-41.7, -9.4], [-37.5, -12.5], [-37.5, -22.2], [-33, -22.4], [-24.5, -22.4], [-24.5, -18.5], [-21, -18.6], [-14, -19.2], [-8, -20.2], [-4, -18.6], [8, -18.6]],
+    // 0 centre: house door → round the blast wall → plaza gap between the crates → hall west door → through the hall → east side
+    [[-31, 0], [-28.4, 0], [-28.4, -3.0], [-26, -3.0], [-26, 0], [-19.5, 0], [-13, 0], [-8, 0.2], [-2, 2.4], [2, 2.4], [8, 0.2], [13, 0]],
+    // 1 north lane A: side door → round the container ramp (north side) → hall north face → past the N door
+    [[-33.4, -5.6], [-33.4, -9.2], [-28.5, -9.8], [-27, -15.4], [-13, -15.4], [-11, -12.8], [-4, -12.8], [0, -12.8], [6, -12.4]],
+    // 2 south lane A: mirror image of 1 across the hall
+    [[-33.4, 5.6], [-33.4, 13.6], [-28, 14.8], [-27, 15.8], [-20, 15.8], [-14, 15.8], [-7, 15.8], [0, 15.4], [4.5, 15.6]],
+    // 3 roof: plaza → hall corner → north stair flight → landing → roof → across
+    [[-26, -2.6], [-20.5, -2.6], [-16.5, -3.5], [-14.3, -3.8], [-13.4, -9.3], [-12.3, -9.3], [-6.1, -9.3], [-5.2, -9.3], [-5.2, -7.2], [-3, -6.2], [3, -6.2], [8, -6.2]],
+    // 4 south yard: side door → lane B behind the carriage container → centre
+    [[-33.4, 5.6], [-33.4, 9.6], [-36.9, 12.4], [-36.9, 20.6], [-30, 24.0], [-24, 24.0], [-20, 23.0], [-14, 21.2], [-9, 20.6], [-4.5, 20.6]],
+    // 5 north yard: tunnel run-through → lane B → centre
+    [[-33.4, -5.6], [-33.4, -9.2], [-36.9, -13.4], [-36.9, -22.9], [-30, -22.9], [-24, -22.8], [-19, -22.4], [-13, -21.6], [-6, -20.2], [-4, -18.4]],
   ];
   return {
     shapes,
-    dyn: [[-24, -6, false], [24, 6, true], [-8.4, -21, true], [8.4, 21.6, false], [-17.5, 18.5, false], [17.5, -18.8, true]],
+    dyn: [[-21, -3.6, false], [21, 3.6, true], [-7.4, -17.6, true], [7.4, 17.8, false], [-26, 14, false], [26, -14, true]],
     spawns: [...teamSpawns],
     routes,
   };
 
   // ============================================================ builders
-  function pallet(x: number, z: number, ry: number) { const m = P.M(x, 0, z, ry); P.pallet(k, m); return m; }
-  function barrelPallet(x: number, z: number, ry: number) {
-    const m = pallet(x, z, ry);
-    for (const [ox, oz] of [[-0.3, -0.2], [0.3, -0.2], [-0.3, 0.22], [0.3, 0.22]] as const) put(pick(barrels), P.mul(m, P.M(ox, 0.144, oz, rng() * 6)));
-    P.footprint(k, x, z, 1.25, 0.9, 0, 1.03, ry, 'drums');
-  }
-  function cementPallet(x: number, z: number, ry: number, layers: number) {
-    const m = pallet(x, z, ry);
-    for (let l = 0; l < layers; l++) for (const ox of [-0.25, 0.25]) put('cement', P.mul(m, P.M(ox + range(rng, -0.03, 0.03), 0.144 + l * 0.175, range(rng, -0.04, 0.04), range(rng, -0.06, 0.06) + (l % 2 ? PI : 0))));
-    P.footprint(k, x, z, 1.2, 0.8, 0, 0.144 + layers * 0.175, ry, 'bags');
-  }
-  function cartonPallet(x: number, z: number, ry: number) {
-    const m = pallet(x, z, ry);
-    for (let l = 0; l < 3; l++) for (const ox of [-0.4, 0, 0.4]) if (l < 2 || ox < 0.2) put('carton', P.mul(m, P.M(ox, 0.144 + l * 0.34, 0, range(rng, -0.05, 0.05))));
-    P.footprint(k, x, z, 1.2, 0.8, 0, 1.17, ry, 'cartons');
-  }
-  /** 2 × 3 long crates with a small crate on top: 1.38 m, mantle-able with one jump (stackable step) */
-  function crateStack(x: number, z: number, ry: number) {
-    const m = P.M(x, 0, z, ry);
-    for (let l = 0; l < 3; l++) for (const ox of [-0.265, 0.265]) put('crate2', P.mul(m, P.M(ox + range(rng, -0.02, 0.02), l * 0.46, range(rng, -0.03, 0.03), range(rng, -0.02, 0.02))));
-    put('crate1', P.mul(m, P.M(range(rng, -0.1, 0.1), 1.38, range(rng, -0.25, 0.25), PI / 2 + range(rng, -0.3, 0.3))));
-    P.footprint(k, x, z, 1.1, 1.22, 0, 1.38, ry, 'crates');
-  }
-  function cratePile(x: number, z: number) {
-    put('crate1', P.M(x, 0, z, 0.1)); put('crate1', P.M(x + 0.9, 0, z + 0.05, -0.08)); put('crate1', P.M(x + 0.45, 0.35, z, 0.2));
-    solid(x + 0.45, 0, z, 1.8, 0.7, 0.5, 'crates');
-  }
   function tyrePile(x: number, z: number) {
     for (let i = 0; i < 4; i++) put('tyre', P.M(x + range(rng, -0.05, 0.05), 0.08 + i * 0.16, z + range(rng, -0.05, 0.05), rng() * 6, PI / 2));
-    put('tyre', P.mul(P.M(x + 0.62, 0.3, z, rng()), P.M(0, 0, 0, 0, 0, 0.28)));
     col.addCyl(x, z, 0.32, 0, 0.66, 'tyres');
   }
   /** 10 m galvanised mast with a cross arm and three flood heads aimed into the yard (local +Z) */

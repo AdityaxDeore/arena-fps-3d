@@ -121,12 +121,12 @@ function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand
   add(corrugated(L - 2 * post, ph), M(0, py, hw - 0.055), base);
   add(corrugated(L - 2 * post, ph), M(0, py, -(hw - 0.055), PI), base);
   add(corrugated(CW - 2 * post, ph, 0.25), M(-(hl - 0.055), py, 0, -PI / 2), base);
-  // door end: two leaves with pressed ribs, 4 lock rods, cam keepers, handles, hinges
+  // door end: two vertically corrugated leaves (like the sides), 4 lock rods, cam keepers, handles, hinges
   const dw = (CW - 2 * post) / 2;
   for (const side of [-1, 1]) {
     const zc = side * dw / 2;
-    add(box(0.04, ph, dw - 0.01), M(hl - 0.05, py + ph / 2, zc), base);
-    for (let i = 1; i <= 4; i++) add(box(0.025, 0.07, dw - 0.12), M(hl - 0.02, py + (ph * i) / 5, zc), base);
+    add(corrugated(dw - 0.02, ph, 0.25), M(hl - 0.055, py, zc, PI / 2), base);
+    add(box(0.03, ph, dw - 0.01), M(hl - 0.07, py + ph / 2, zc), frame); // backing so no daylight shows between ribs
     for (const rz of [zc - dw * 0.25, zc + dw * 0.25]) {
       add(cyl(0.017, 0.017, ph + 0.06, 6), M(hl + 0.012, py + ph / 2, rz), steel);
       for (const gy of [0.55, 1.45, 2.15]) add(box(0.04, 0.05, 0.07), M(hl, gy, rz), steel);
@@ -135,9 +135,13 @@ function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand
     }
     for (const hy of [0.5, 1.1, 1.7, 2.25]) add(cyl(0.024, 0.024, 0.1, 6), M(hl - 0.02, hy, side * (hw - post - 0.012)), steel);
   }
-  // roof sheet with transverse ribs
+  add(box(0.05, ph, 0.03), M(hl - 0.02, py + ph / 2, 0), frame); // centre meeting stile where the two leaves close
+  // forklift pockets in both bottom side rails + closed-end cross rail
+  for (const sz of [-1, 1]) for (const fx of [-1.05, 1.05]) add(box(0.36, 0.1, 0.03), M(fx, 0.12, sz * (hw - 0.002)), steel);
+  // roof sheet with transverse ribs at 0.45 m and two longitudinal ridges, so the top reads as pressed steel rather than a slab
   add(box(L - 0.32, 0.03, CW - 0.2), M(0, CH - 0.045, 0), base);
-  for (let u = -hl + 0.45; u < hl - 0.3; u += 0.6) add(box(0.1, 0.02, CW - 0.22), M(u, CH - 0.02, 0), base);
+  for (let u = -hl + 0.4; u < hl - 0.3; u += 0.45) add(box(0.09, 0.022, CW - 0.22), M(u, CH - 0.02, 0), base);
+  for (const sz of [-0.45, 0.45]) add(box(L - 0.5, 0.03, 0.07), M(0, CH - 0.02, sz), frame);
   // livery + door code
   const brandLabel = ATLAS[brand % 4] as Label, code = ATLAS[4 + (brand % 4)] as Label;
   const lw = L > 7 ? 4.4 : 2.7, zo = hw - 0.015;
@@ -145,6 +149,9 @@ function containerBody(k: Kit, P: THREE.Matrix4, L: number, color: number, brand
   stencil(k, mul(P, M(0, 1.5, zo)), lw, brandLabel, ink);
   stencil(k, mul(P, M(0, 1.5, -zo, PI)), lw, brandLabel, ink);
   stencil(k, mul(P, M(hl - 0.028, CH - 0.42, -dw / 2, PI / 2)), 0.92, code, ink);
+  // closed end: serial code + small brand, readable from outside (yaw -90° faces -X)
+  stencil(k, mul(P, M(-(hl - 0.02), CH - 0.42, hw * 0.45, -PI / 2)), 0.92, code, ink);
+  stencil(k, mul(P, M(-(hl - 0.02), 1.2, 0, -PI / 2)), 1.5, brandLabel, ink);
 }
 
 /** a stack of `levels` containers; yaw 0 = length along X. Returns the collider footprint. */
@@ -159,20 +166,35 @@ export function containerStack(k: Kit, x: number, z: number, yaw: number, ft: 20
 }
 
 // ---------------------------------------------------------------- crates, pallets
-/** framed wooden crate (sx × sy × sz) */
+/** framed wooden crate (sx × sy × sz): plank body, corner posts, edge rails, mid battens + brace on every side face, X battens on top, stencil on all four sides */
 export function crate(k: Kit, x: number, z: number, sx: number, sy: number, sz: number, yaw = 0, y0 = 0) {
   const P = M(x, y0, z, yaw), w = k.m.wood;
-  const tint = shade(0xffffff, range(k.rng, 0.78, 1.0)), fr = shade(tint, 0.82);
+  const tint = shade(0xffffff, range(k.rng, 0.8, 1.0)), fr = shade(tint, 0.78), cap = shade(0x8a8a86, 1);
   const add = (g: THREE.BufferGeometry, l: THREE.Matrix4, c: THREE.Color) => k.b.add(g, w, mul(P, l), c);
-  const t = 0.075;
+  const t = 0.075, e = 0.012;
   add(box(sx - 0.04, sy - 0.04, sz - 0.04), M(0, sy / 2, 0), tint);
   for (const a of [-1, 1]) for (const c of [-1, 1]) {
     add(box(t, sy, t), M(a * (sx / 2 - t / 2), sy / 2, c * (sz / 2 - t / 2)), fr);
     add(box(sx - 2 * t, t, t), M(0, c > 0 ? sy - t / 2 : t / 2, a * (sz / 2 - t / 2)), fr);
     add(box(t, t, sz - 2 * t), M(a * (sx / 2 - t / 2), c > 0 ? sy - t / 2 : t / 2, 0), fr);
   }
+  // ±Z faces: diagonal brace; ±X faces: horizontal mid batten + short diagonals; top: two crossing battens
   const diag = Math.atan2(sy - 2 * t, sx - 2 * t), dl = Math.hypot(sx - 2 * t, sy - 2 * t);
   for (const c of [-1, 1]) add(box(dl, 0.08, 0.025), M(0, sy / 2, c * (sz / 2 - 0.008), 0, 0, c * diag), fr);
+  const diagX = Math.atan2(sy - 2 * t, sz - 2 * t), dlx = Math.hypot(sz - 2 * t, sy - 2 * t);
+  for (const a of [-1, 1]) {
+    add(box(0.03, 0.08, sz - 2 * t), M(a * (sx / 2 - 0.008), sy / 2, 0), fr);
+    add(box(0.025, 0.08, dlx), M(a * (sx / 2 - 0.008), sy / 2, 0, 0, a * diagX, 0), fr);
+  }
+  add(box(sx - 2 * t, 0.03, 0.09), M(0, sy - 0.015, 0), fr); add(box(0.09, 0.03, sz - 2 * t), M(0, sy - 0.015, 0), fr);
+  // steel corner brackets (top four corners) + stencil on all four sides, mirrored-safe (each faces outward)
+  for (const a of [-1, 1]) for (const c of [-1, 1]) add(box(t + 0.012, 0.012, t + 0.012), M(a * (sx / 2 - t / 2), sy + 0.004, c * (sz / 2 - t / 2)), cap);
+  const lab = (ATLAS[8 + Math.floor(range(k.rng, 0, 12))]) as Label, sw = Math.min(0.62, 0.5 * Math.min(sx, sz));
+  const ink = 0x1b1a18, hy = sy - Math.min(0.21, sy * 0.18);
+  stencil(k, mul(P, M(sx * 0.12, hy, sz / 2 + e)), sw, lab, ink);
+  stencil(k, mul(P, M(-sx * 0.12, hy, -(sz / 2 + e), PI)), sw, lab, ink);
+  stencil(k, mul(P, M(sx / 2 + e, hy, -sz * 0.12, PI / 2)), sw, 'CARGO', ink);
+  stencil(k, mul(P, M(-(sx / 2 + e), hy, sz * 0.12, -PI / 2)), sw, 'CARGO', ink);
   footprint(k, x, z, sx, sz, y0, sy, yaw, 'crate');
 }
 /** EUR pallet 1.2 × 0.144 × 0.8 (visual only — below step height) */
@@ -182,6 +204,22 @@ export function pallet(k: Kit, P: THREE.Matrix4) {
   for (const bx of [-0.55, 0, 0.55]) for (const bz of [-0.35, 0, 0.35]) k.b.add(box(0.1, 0.078, 0.1), w, mul(P, M(bx, 0.083, bz)), c);
   for (const bx of [-0.55, 0, 0.55]) k.b.add(box(0.1, 0.022, 0.8), w, mul(P, M(bx, 0.033, 0)), c);
   for (const bz of [-0.35, 0, 0.35]) k.b.add(box(1.2, 0.022, 0.1), w, mul(P, M(0, 0.011, bz)), c);
+}
+
+/** one filled sandbag (pillow): 0.62 × 0.21 × 0.4, pinched at the tied ends, UVs in metres so the hessian weave keeps its scale */
+export function sandbagGeo() {
+  return cached('sandbag', () => {
+    const W = 0.62, H = 0.21, D = 0.4, g = new THREE.BoxGeometry(W, H, D, 8, 3, 5), p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const nx = p.getX(i) / (W / 2), ny = p.getY(i) / (H / 2), nz = p.getZ(i) / (D / 2);
+      const belly = 1 - 0.5 * (nx * nx * 0.45 + nz * nz * 0.55), pinch = 1 - 0.38 * Math.pow(Math.abs(nx), 4);
+      p.setXYZ(i, nx * W / 2 * (1 - 0.1 * nz * nz), ny * H / 2 * belly * pinch + 0.012 * Math.sin(nx * 5 + nz * 3), nz * D / 2 * pinch * (1 - 0.06 * nx * nx));
+    }
+    const dims = [[D, H], [D, H], [W, D], [W, D], [W, H], [W, H]], per = uv.count / 6;
+    for (let f = 0; f < 6; f++) for (let i = 0; i < per; i++) { const q = f * per + i; uv.setXY(q, uv.getX(q) * dims[f][0], uv.getY(q) * dims[f][1]); }
+    g.computeVertexNormals();
+    return g;
+  });
 }
 
 // ---------------------------------------------------------------- barriers, bollards, cones, poles
@@ -195,7 +233,13 @@ export function jersey(k: Kit, x: number, z: number, yaw: number, tint = 0xfffff
     jerseyGeo = new THREE.ExtrudeGeometry(s, { depth: 3.0, bevelEnabled: false });
     jerseyGeo.translate(0, 0, -1.5);
   }
-  k.b.add(jerseyGeo, k.m.concrete, M(x, 0, z, yaw), shade(tint, range(k.rng, 0.86, 1.0)));
+  const P = M(x, 0, z, yaw);
+  k.b.add(jerseyGeo, k.m.slab, P, shade(tint, range(k.rng, 0.86, 1.0)));
+  // expansion joints at both ends, base chip, and a stencilled unit number on both slopes (tilted to the 10° upper face)
+  for (const ez of [-1.498, 1.498]) k.b.add(box(0.5, 0.78, 0.01), k.m.joint, mul(P, M(0, 0.4, ez)), 0x1e1c1a);
+  const no = ATLAS[26 + Math.floor(range(k.rng, 0, 3))] as Label;
+  k.b.add(quad(0.7, 0.175, atlasUV(no)), k.m.stencil, mul(P, M(0.123, 0.6, 0, PI / 2, -0.186)), 0xe6e2d6);
+  k.b.add(quad(0.7, 0.175, atlasUV(no)), k.m.stencil, mul(P, M(-0.123, 0.6, 0, -PI / 2, -0.186)), 0xe6e2d6);
   for (const lz of [-1.1, 1.1]) k.b.add(box(0.12, 0.05, 0.2), k.m.metal, M(x, 0.83, z, yaw).multiply(M(0, 0, lz)), 0x55524e);
   footprint(k, x, z, 0.61, 3.0, 0, 0.81, yaw, 'barrier');
 }

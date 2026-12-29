@@ -9,7 +9,7 @@ import { water as waterMat } from './world/weather';
 import { loadSky } from './world/env';
 import * as P from './world/props';
 import { Props } from './world/models';
-import { buildDockyard } from './world/map_dockyard';
+import { buildDockyard, MAP_HX, MAP_HZ } from './world/map_dockyard';
 import { loadGear, viewGun, Soldiers, Body, GunKey, Team, RIFLE_FIST } from './world/gear';
 import { WEAPONS, WHEEL_ORDER, MODE_LABEL, clsOf, falloff, loadLoadout, saveLoadout, type Weapon } from './world/arsenal';
 import { ArsenalUI, mountLoadout } from './ui/arsenal_ui';
@@ -19,7 +19,10 @@ import { mulberry32 } from './core/rng';
 import { TouchUI } from './ui/touch';
 import { prefs, savePrefs, prefTier, isTouchDevice, QualityPref } from './core/quality';
 import { roomPeerId, validMsg, relayTargets, damageFor, Msg } from './net';
+import './ui/ui.css';
 const $=(id:string)=>document.getElementById(id)!;
+/** thin progress bar + label on the start menu */
+const setLoad=(f:number)=>{$('load').textContent='Loading '+Math.round(f*100)+'%';(($('bar').firstElementChild)as HTMLElement).style.transform='scaleX('+f+')';};
 const params=new URLSearchParams(location.search);
 const MAP=params.get('map')==='suburb'?'suburb':'industrial';
 const scene=new THREE.Scene(); scene.fog=new THREE.Fog(0xcfe4f2,70,240);
@@ -29,7 +32,7 @@ const gfx=new Gfx(scene,camera); const renderer=gfx.renderer;
 // CC0 hero gear (Poly Haven weapons + Quaternius soldier) loads alongside; it is required, there is no procedural fallback
 const loadout0=loadLoadout();
 const [tex,skyInfo,gear,decals]=await Promise.all([
-  loadTextures(f=>{$('load').textContent='loading '+Math.round(f*100)+'%';}),
+  loadTextures(f=>setLoad(f)),
   loadSky(renderer,scene,hdriUrl('sky')).catch(()=>null),
   loadGear([WEAPONS[loadout0.primary].gear,WEAPONS[loadout0.secondary].gear]),loadDecals()]);
 const sunOff=new THREE.Vector3(55,62,35);
@@ -57,7 +60,8 @@ const maxAniso=renderer.capabilities.getMaxAnisotropy();
 gfx.onTier(t=>{sun.castShadow=!(isTouchDevice&&t===0);sun.shadow.mapSize.setScalar((isTouchDevice?[512,1024,2048]:[1024,2048,4096])[t]); if(sun.shadow.map){sun.shadow.map.dispose();(sun.shadow as any).map=null;}
   setAnisotropy(Math.min(maxAniso,(isTouchDevice?[2,4,8]:[4,8,16])[t]));});
 // world build
-const col=new CollisionWorld(); col.bounds={minX:-46,maxX:46,minZ:-34,maxZ:34};
+const BX=MAP==='industrial'?MAP_HX:46,BZ=MAP==='industrial'?MAP_HZ:34; // playable half-extents (wall centres)
+const col=new CollisionWorld(); col.bounds={minX:-BX,maxX:BX,minZ:-BZ,maxZ:BZ};
 const mats=makeMats(tex,decals); if(MAP==='industrial')mats.ground.color.set(0xf0d2a2); const batch=new Batcher();
 // sand-dusted yard slabs: the worn-concrete PBR set tinted toward dry sand (ambientCG Ground080 sand could not be downloaded)
 const kit:P.Kit={b:batch,m:mats,col,rng:mulberry32(1337)};
@@ -185,14 +189,15 @@ function buildViewmodel(){
   flashLight.position.set(VM.x,VM.y+0.01,VM.z-g.length-0.05);viewmodel.add(flashLight);
   hudWeapon();
 }
-function hudWeapon(){const w=W();$('weapon').innerHTML=w.name+' <span style="opacity:.65;font-size:.75em;letter-spacing:1px">'+clsOf(w.cls).label+' · '+MODE_LABEL[w.mode]+'</span>';}
+function hudWeapon(){const w=W();$('w-name').textContent=w.name;
+  $('w-meta').innerHTML='<span>'+clsOf(w.cls).label+'</span><span>'+MODE_LABEL[w.mode]+'</span>';}
 // entities
 type Ent={id:string;name:string;team:TeamId;pos:THREE.Vector3;yaw:number;hp:number;k:number;d:number;body?:Body;bot?:boolean;shootT?:number;path?:THREE.Vector3[];pathI?:number;repath?:number;walk?:number;lastSeen?:number;
   route?:[number,number][];routeI?:number;rbest?:number;stuck?:number;target?:Ent;seen?:boolean;tgtT?:number;burn?:number;burnAcc?:number;burner?:string};
 const spawns=mapSpawns??[[-42,0],[42,0],[-42,-7],[42,7],[0,7],[0,-7],[-22,7],[22,-7]];
 /** team A spawns on the west half, B on the east (map spawns sit behind full cover at both short ends) */
 const spawnPos=(team:TeamId=Math.random()<0.5?'A':'B')=>{const pool=spawns.filter(s=>team==='A'?s[0]<0:s[0]>0),a=pool.length?pool:spawns;const s=a[Math.floor(Math.random()*a.length)];return new THREE.Vector3(s[0],0,s[1]);};
-const me:Ent={id:'me',name:'ADITYA',team:'A',pos:MAP==='suburb'?new THREE.Vector3(-42,0,2.6):new THREE.Vector3(-43,0,-3.6),yaw:MAP==='suburb'?-1.4:-Math.PI/2,hp:100,k:0,d:0};
+const me:Ent={id:'me',name:'ADITYA',team:'A',pos:MAP==='suburb'?new THREE.Vector3(-42,0,2.6):new THREE.Vector3(spawns[0][0],0,spawns[0][1]),yaw:MAP==='suburb'?-1.4:-Math.PI/2,hp:100,k:0,d:0};
 const others=new Map<string,Ent>();const bots:Ent[]=[];
 // 3v3 in solo: you + VIPER + GHOST (blue) against RAZOR + HAVOC + ONYX (red)
 (['VIPER','GHOST','RAZOR','HAVOC','ONYX'] as const).forEach((n,i)=>{const team:TeamId=i<2?'A':'B';const b:Ent={id:'bot'+i,name:n,team,pos:spawnPos(team),yaw:0,hp:100,k:0,d:0,bot:true,shootT:2+i,repath:0,walk:0};b.body=makeBody(n,team);assignRoute(b);bots.push(b);});
@@ -206,9 +211,9 @@ const remoteFlame=new Map<string,{o:THREE.Vector3;dir:THREE.Vector3;t:number}>()
 let shieldUntil=0,matchOver=0;
 // grid A* pathfinding
 function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
-  const cs=2,gx=(x:number)=>Math.round((x+46)/cs),gz=(z:number)=>Math.round((z+34)/cs);
-  const Wd=47,Hd=35,key=(x:number,z:number)=>z*Wd+x;
-  const blocked=(x:number,z:number)=>col.blocked(-46+x*cs,-34+z*cs,0.5);
+  const cs=2,gx=(x:number)=>Math.round((x+BX)/cs),gz=(z:number)=>Math.round((z+BZ)/cs);
+  const Wd=BX+1,Hd=BZ+1,key=(x:number,z:number)=>z*Wd+x;
+  const blocked=(x:number,z:number)=>col.blocked(-BX+x*cs,-BZ+z*cs,0.5);
   const s=[gx(a.x),gz(a.z)],t=[gx(b.x),gz(b.z)];
   const open=new Map<number,number>([[key(s[0],s[1]),0]]);const came=new Map<number,number>();const gs=new Map<number,number>([[key(s[0],s[1]),0]]);
   const h=(x:number,z:number)=>Math.hypot(x-t[0],z-t[1]);
@@ -216,7 +221,7 @@ function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
   while(open.size&&guard++<2500){
     let cur=-1,best=1e9;for(const[k,v]of open)if(v<best){best=v;cur=k;}
     open.delete(cur);const cx=cur%Wd,cz=(cur/Wd)|0;
-    if(cx===t[0]&&cz===t[1]){const pts:THREE.Vector3[]=[];let k=cur;while(k!==undefined){pts.push(new THREE.Vector3(-46+(k%Wd)*cs,0,-34+((k/Wd)|0)*cs));k=came.get(k)!;if(pts.length>160)break;}return pts.reverse();}
+    if(cx===t[0]&&cz===t[1]){const pts:THREE.Vector3[]=[];let k=cur;while(k!==undefined){pts.push(new THREE.Vector3(-BX+(k%Wd)*cs,0,-BZ+((k/Wd)|0)*cs));k=came.get(k)!;if(pts.length>160)break;}return pts.reverse();}
     for(const[dx,dz]of[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]as const){
       const nx=cx+dx,nz=cz+dz;if(nx<0||nz<0||nx>=Wd||nz>=Hd||blocked(nx,nz))continue;
       const nk=key(nx,nz),ng=(gs.get(cur)??0)+Math.hypot(dx,dz);
@@ -230,16 +235,23 @@ function findPath(a:THREE.Vector3,b:THREE.Vector3):THREE.Vector3[]{
 let peer:Peer|null=null,isHost=false,conns=new Map<string,DataConnection>(),hostConn:DataConnection|null=null,mode='menu',netStatus='solo';
 const send=(m:Msg)=>{if(isHost)conns.forEach(c=>c.open&&c.send(m));else hostConn?.open&&hostConn.send(m);};
 const nameOf=(id:string)=>id===me.id?me.name:others.get(id)?.name||bots.find(b=>b.id===id)?.name||id;
-function feed(s:string){const f=$('feed');f.innerHTML=s+'<br/>'+f.innerHTML.split('<br/>').slice(0,5).join('<br/>');}
-const tagOf=(e?:Ent,fallback='')=>e?'<b style="color:'+TC[e.team]+'">'+e.name+'</b>':fallback;
+/** killfeed row: plain note, or killer [gun] victim with team-coloured names. Rows fade out by CSS and are removed after 6 s. */
+function feedRow(html:string,cls=''){const f=$('feed');const d=document.createElement('div');d.className='kf '+cls;d.innerHTML=html;f.appendChild(d);
+  while(f.children.length>5)f.firstElementChild!.remove();setTimeout(()=>d.remove(),6100);}
+const feed=(s:string)=>feedRow(s,'note');
+const teamCls=(e?:Ent)=>e?(e.team==='A'?'a':'b'):'';
+const nameTag=(e:Ent|undefined,fallback:string)=>'<b class="'+teamCls(e)+'">'+(e?e.name:fallback)+'</b>';
+const tagOf=(e?:Ent,fallback='')=>nameTag(e,fallback);
 /** one place for every kill: killfeed line (team-coloured names) + team score + match end. k/d counters stay with the caller */
 function registerKill(killerId:string,victimId:string){
   const k=entOf(killerId),v=entOf(victimId);
-  feed(tagOf(k,nameOf(killerId))+' ▸ '+tagOf(v,nameOf(victimId)));
+  // the gun is only known for our own kills (the net protocol carries none), so other rows show names only
+  feedRow(nameTag(k,nameOf(killerId))+(killerId===me.id?'<span class="g">'+W().name+'</span>':'<span class="x">&rsaquo;</span>')+nameTag(v,nameOf(victimId)));
   if(k&&v&&k.team!==v.team&&!matchOver){teamScore[k.team]++;
-    if(teamScore[k.team]>=SCORE_LIMIT){matchOver=7;feed('<b style="color:'+TC[k.team]+'">'+TNAME[k.team]+' TEAM WINS</b> '+teamScore.A+' – '+teamScore.B);}}
+    if(teamScore[k.team]>=SCORE_LIMIT){matchOver=7;feed('<b class="'+teamCls(k)+'">'+TNAME[k.team]+' wins</b> '+teamScore.A+' – '+teamScore.B);}}
 }
-function resetMatch(){teamScore.A=teamScore.B=0;for(const e of entsAll()){e.k=0;e.d=0;}matchOver=0;feed('New match — first to '+SCORE_LIMIT);}
+let matchStart=performance.now();
+function resetMatch(){matchStart=performance.now();teamScore.A=teamScore.B=0;for(const e of entsAll()){e.k=0;e.d=0;}matchOver=0;feed('New match — first to '+SCORE_LIMIT);}
 function onMsg(m:any,from?:DataConnection){
   if(!validMsg(m))return;
   if(isHost&&from)for(const id of relayTargets(true,from.peer,[...conns.keys()]))conns.get(id)?.send(m);
@@ -283,11 +295,16 @@ function selectWeapon(i:number){if(i<0||i>=WEAPONS.length)return;
 function buildViewmodelIfEmpty(){if(!viewmodel.children.length)buildViewmodel();}
 const arsenalUI=new ArsenalUI({onHover:i=>{void ensureGun(i);}});
 mountLoadout($('loadout-host'),arsenalUI,loadout,l=>{saveLoadout(l);void ensureGun(l.secondary);if(mode==='menu')selectWeapon(l.primary);touchUI?.setSlots(WEAPONS[l.primary].name,WEAPONS[l.secondary].name);});
-// Tab: full scoreboard grouped by team
-const sb=document.createElement('div');
-sb.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);min-width:420px;background:rgba(10,10,12,.82);border-radius:12px;padding:16px 22px;font-size:14px;line-height:1.8;display:none;pointer-events:none;z-index:5';
-document.body.appendChild(sb);
-addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='Tab'){e.preventDefault();sb.style.display=mode==='play'?'block':'none';}if(e.code==='KeyR')reload();
+// Tab: scoreboard panel, two team columns (shared with the phone pause menu's MATCH tab)
+const sb=$('sb');
+const fmtT=(ms:number)=>{const t=Math.floor(ms/1000);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');};
+function sbHtml(){
+  const col=(t:TeamId)=>{const rows=entsAll().filter(e=>e.team===t).sort((a,b)=>b.k-a.k||a.d-b.d);
+    return '<div class="tm" style="--c:var(--team-'+(t==='A'?'a':'b')+')"><div class="th"><b>'+TNAME[t]+'</b><span>'+teamScore[t]+'</span></div><div class="ch"><span>PLAYER</span><span>K</span><span>D</span></div>'
+      +rows.map(e=>'<div class="r'+(e===me?' me':'')+(e.hp<=0?' dead':'')+'"><span>'+e.name+(e.bot?'<small>BOT</small>':'')+'</span><span>'+e.k+'</span><span>'+e.d+'</span></div>').join('')+'</div>';};
+  return '<div class="sbp"><div class="hd"><span>'+(MAP==='industrial'?'Dockyard':'Larkspur')+' · Team deathmatch</span><span>First to '+SCORE_LIMIT+' · '+fmtT(performance.now()-matchStart)+'</span></div><div class="cols">'+col('A')+col('B')+'</div></div>';
+}
+addEventListener('keydown',e=>{keys.add(e.code);if(e.code==='Tab'){e.preventDefault();sb.style.display=mode==='play'?'block':'none';if(mode==='play')sb.innerHTML=sbHtml();}if(e.code==='KeyR')reload();
   if(e.code==='KeyQ'&&!e.repeat&&mode==='play'&&!arsenalUI.wheelOpen&&me.hp>0){firing=false;arsenalUI.openWheel(wi);}
   const slot=/^Digit[0-9]$/.test(e.code)?(+e.code.slice(-1)+9)%10:-1; // 1…9 → slots 0…8, 0 → slot 9
   if(slot>=0&&mode==='play')selectWeapon(slotList()[slot]);});
@@ -332,7 +349,7 @@ function hitDestructible(d:typeof destructibles[number],amount:number){
   if(d.hp<=0){scene.remove(d.mesh);if(d.box){d.box.maxY=0;d.box.minY=-10;}if(d.barrel)explode(d.pos);feed(me.name+' destroyed '+(d.barrel?'barrel':'crate'));
     setTimeout(()=>{d.hp=d.barrel?25:45;scene.add(d.mesh);if(d.box){d.box.maxY=d.barrel?.92:1.15;d.box.minY=0;}},12000);}}
 const enemiesNow=()=>[...(isHost||!peer?bots:[]),...others.values()].filter(e=>e.hp>0&&e.team!==me.team); // no friendly fire
-function showHit(dmg:number,head:boolean){beep(1250,.06,'sine',.09);$('hit').textContent=head?'HEADSHOT '+dmg:'HIT '+dmg;$('hit').style.opacity='1';setTimeout(()=>$('hit').style.opacity='0',320);}
+function showHit(_dmg:number,head:boolean){beep(1250,.06,'sine',.09);const h=$('hitm');h.classList.remove('on');void h.offsetWidth;h.classList.toggle('head',head);h.classList.add('on');}
 function applyDamage(e:Ent,dmg:number,head:boolean){if(e.bot)damageBot(e,dmg,me);else send({t:'hit',from:me.id,to:e.id,dmg,head});}
 function shoot(){
   if(reloading)return;if(ammo<=0){reload();return;}
@@ -470,31 +487,48 @@ function updateBots(dt:number){
         if(tgt===me)hurt(dmg,b.id);else if(tgt.bot)damageBot(tgt,Math.round(dmg),b);else send({t:'hit',from:b.id,to:tgt.id,dmg:Math.round(dmg),head:false});}}
   }
 }
-// HUD minimap
+// HUD minimap: heading-up, player-centred 56 m window of the same layout data the map is built from (muted olive/charcoal)
+const MM_SPAN=56;
+/** map-colour → muted tone: keep the luminance, push it into the olive/charcoal range */
+const mmTone=(hex:string)=>{const c=new THREE.Color(hex),l=c.r*0.3+c.g*0.55+c.b*0.15;const k=0.18+l*0.5;return 'rgb('+Math.round(70*k+30)+','+Math.round(76*k+32)+','+Math.round(56*k+26)+')';};
+const mmCache=new Map<string,string>();
+const tone=(h:string)=>{let t=mmCache.get(h);if(!t){t=mmTone(h);mmCache.set(h,t);}return t;};
 function drawMap(){
-  const c=$('map')as HTMLCanvasElement,x=c.getContext('2d')!,MW=c.width,MH=c.height;x.clearRect(0,0,MW,MH);
-  x.fillStyle='rgba(10,16,22,.75)';x.fillRect(0,0,MW,MH);
-  const sx=(v:number)=>(v+46)/92*MW,sz=(v:number)=>(v+34)/68*MH,kx=MW/92,kz=MH/68;
-  x.fillStyle='rgba(120,112,98,.16)';x.fillRect(sx(-14),sz(-10),28*kx,20*kz); // warehouse floor under its walls
-  for(const s of minimapShapes){x.fillStyle=s.c;x.fillRect(sx(s.x-s.sx/2),sz(s.z-s.sz/2),Math.max(1,s.sx*kx),Math.max(1,s.sz*kz));}
-  x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=1;x.strokeRect(0.5,0.5,MW-1,MH-1);
-  const dot=(p:THREE.Vector3,col:string)=>{x.fillStyle=col;x.beginPath();x.arc(sx(p.x),sz(p.z),3.4,0,7);x.fill();};
-  for(const s of spawns){x.fillStyle=(s[0]<0?TC.A:TC.B)+'66';x.fillRect(sx(s[0])-2.5,sz(s[1])-2.5,5,5);}
-  // teammates always; enemies only while in your line of sight (no radar wallhack)
+  const c=$('map')as HTMLCanvasElement,x=c.getContext('2d')!,S=c.width;x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,S,S);
+  x.fillStyle='rgba(18,21,18,.92)';x.fillRect(0,0,S,S);
+  const k=S/MM_SPAN;
+  x.save();x.translate(S/2,S/2);x.rotate(me.yaw);x.scale(k,k);x.translate(-me.pos.x,-me.pos.z);
+  x.fillStyle='rgba(60,66,52,.55)';x.fillRect(-BX,-BZ,2*BX,2*BZ); // playable floor
+  if(MAP==='industrial'){x.fillStyle='rgba(86,92,76,.45)';x.fillRect(-12,-8,24,16);} // warehouse floor under its walls
+  for(const s of minimapShapes){x.fillStyle=tone(s.c);x.fillRect(s.x-s.sx/2,s.z-s.sz/2,Math.max(0.6,s.sx),Math.max(0.6,s.sz));}
+  x.strokeStyle='rgba(205,189,146,.55)';x.lineWidth=1.2/k*2;x.strokeRect(-BX,-BZ,2*BX,2*BZ);
+  for(const s of spawns){x.fillStyle=s[0]<0?'rgba(91,149,211,.28)':'rgba(217,87,63,.28)';x.fillRect(s[0]-1.2,s[1]-1.2,2.4,2.4);}
+  // teammates always; enemies only while in your line of sight (no radar wallhack) — small red dots
   const meEye=me.pos.clone().setY(me.pos.y+1.5);
-  for(const e of entsAll())if(e!==me&&e.hp>0&&(e.team===me.team||col.los(meEye,e.pos.clone().setY(e.pos.y+1.4))))dot(e.pos,TC[e.team]);
-  dot(me.pos,'#ffffff');x.strokeStyle='#fff';x.lineWidth=2;x.beginPath();x.moveTo(sx(me.pos.x),sz(me.pos.z));x.lineTo(sx(me.pos.x-Math.sin(me.yaw)*5),sz(me.pos.z-Math.cos(me.yaw)*5));x.stroke();
+  for(const e of entsAll()){if(e===me||e.hp<=0)continue;if(e.team!==me.team&&!col.los(meEye,e.pos.clone().setY(e.pos.y+1.4)))continue;
+    x.fillStyle=e.team==='A'?'#5b95d3':'#d9573f';x.beginPath();x.arc(e.pos.x,e.pos.z,1.35,0,7);x.fill();}
+  x.restore();
+  // you: white arrow, always pointing up
+  x.fillStyle='#fff';x.strokeStyle='rgba(0,0,0,.6)';x.lineWidth=1;x.beginPath();x.moveTo(S/2,S/2-9);x.lineTo(S/2+6,S/2+7);x.lineTo(S/2,S/2+3);x.lineTo(S/2-6,S/2+7);x.closePath();x.fill();x.stroke();
+  // compass tick N (world −z) rides the edge
+  const a=me.yaw,nx=S/2+Math.sin(a)*(S/2-14),ny=S/2-Math.cos(a)*(S/2-14);
+  x.fillStyle='#f26a1b';x.font='700 16px Bahnschrift,Arial Narrow,Arial,sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText('N',nx,ny);
 }
 function begin(){
-  mode='play';$('menu').style.display='none';$('hud').style.display='block';
+  mode='play';matchStart=performance.now();$('menu').style.display='none';$('hud').style.display='block';
   if(isTouch)touchUI?.show(true);else lockPointer();
   feed(MAP==='industrial'?'Dockyard — daylight':'Larkspur Lane — suburb');
 }
 $('host').onclick=()=>startNet(true,($('room')as HTMLInputElement).value||'ARENA1');
 $('join').onclick=()=>startNet(false,($('room')as HTMLInputElement).value||'ARENA1');
 $('solo').onclick=()=>{me.name=(($('name')as HTMLInputElement).value||'PLAYER').toUpperCase();begin();};
-($('mapsel')as HTMLSelectElement).value=MAP;
-($('mapsel')as HTMLSelectElement).onchange=e=>{location.search='?map='+(e.target as HTMLSelectElement).value;};
+/** segmented control: buttons are radios; returns a setter */
+function segment(id:string,opts:[string,string][],value:string,onPick:(v:string)=>void){
+  const el=$(id);el.innerHTML='';
+  const set=(v:string)=>el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.v===v)));
+  for(const[v,label]of opts){const b=document.createElement('button');b.type='button';b.setAttribute('role','radio');b.dataset.v=v;b.textContent=label;b.onclick=()=>{set(v);onPick(v);};el.appendChild(b);}
+  set(value);return set;}
+segment('seg-map',[['industrial','Dockyard'],['suburb','Larkspur']],MAP,v=>{if(v!==MAP)location.search='?map='+v;});
 // touch UI (phones only) + settings panel
 touchUI=isTouch?new TouchUI({
   move:(x,y,sp)=>{joyVec={x,y:-y};touchSprint=sp&&y<-0.2;},
@@ -502,35 +536,41 @@ touchUI=isTouch?new TouchUI({
   fire:d=>{firing=d;},ads:on=>{ads=on;},adsOn:()=>ads,
   jump:()=>{if(me.pos.y<=col.groundAt(me.pos,.42)+0.02)vy=5.4;},
   crouch:()=>{crouch=!crouch;document.body.dataset.crouch=crouch?'1':'0';},
-  reload:()=>reload(),cycle:()=>{firing=false;arsenalUI.openPicker(wi,selectWeapon,i=>void ensureGun(i));},pick:i=>selectWeapon(i===0?loadout.primary:loadout.secondary),
+  reload:()=>reload(),cycle:()=>{firing=false;arsenalUI.openPicker(wi,selectWeapon,i=>void ensureGun(i));},swap:()=>selectWeapon(wi===loadout.primary?loadout.secondary:loadout.primary),
   pause:()=>toggleSettings(true),playing:()=>mode==='play'&&$('settings').style.display!=='flex'&&!arsenalUI.gridOpen}):null;
 touchUI?.setSlots(WEAPONS[loadout.primary].name,WEAPONS[loadout.secondary].name);
 const applyTouchStyle=()=>touchUI?.style(prefs.touchSize,prefs.touchOpacity);applyTouchStyle();
-function toggleSettings(on:boolean){$('settings').style.display=on?'flex':'none';if(on&&document.pointerLockElement)document.exitPointerLock();else if(!on&&mode==='play'&&!isTouch)lockPointer();}
+function setTab(t:string){document.querySelectorAll('#settings .tabs button').forEach(b=>b.setAttribute('aria-selected',String((b as HTMLElement).dataset.tab===t)));
+  $('pane-match').hidden=t!=='match';$('pane-set').hidden=t!=='set';if(t==='match')$('pause-score').innerHTML=sbHtml();}
+document.querySelectorAll('#settings .tabs button').forEach(b=>(b as HTMLElement).onclick=()=>setTab((b as HTMLElement).dataset.tab!));
+function toggleSettings(on:boolean,tab=isTouch&&mode==='play'?'match':'set'){$('settings').style.display=on?'flex':'none';if(on)setTab(tab);if(on&&document.pointerLockElement)document.exitPointerLock();else if(!on&&mode==='play'&&!isTouch)lockPointer();}
 function setQuality(v:QualityPref){prefs.quality=v;savePrefs();gfx.auto=v==='auto';const t=prefTier(v);if(t>=0)gfx.applyTier(t);}
 const bindRange=(id:string,key:'sens'|'touchSize'|'touchOpacity',after?:()=>void)=>{const el=$(id)as HTMLInputElement;el.value=String(prefs[key]);el.oninput=()=>{prefs[key]=+el.value;savePrefs();after?.();};};
 bindRange('s-sens','sens');bindRange('s-tsz','touchSize',applyTouchStyle);bindRange('s-top','touchOpacity',applyTouchStyle);
 const sFps=$('s-fps')as HTMLInputElement;sFps.checked=prefs.fps;sFps.onchange=()=>{prefs.fps=sFps.checked;savePrefs();};
-for(const id of['s-q','quality']){const el=$(id)as HTMLSelectElement;el.value=prefs.quality;el.onchange=()=>{setQuality(el.value as QualityPref);($('s-q')as HTMLSelectElement).value=($('quality')as HTMLSelectElement).value=prefs.quality;};}
-$('s-close').onclick=()=>toggleSettings(false);$('open-settings').onclick=()=>toggleSettings(true);
+const qOpts:[string,string][]=[['auto','Auto'],['low','Low'],['med','Med'],['high','High']];
+const qSet:((v:string)=>void)[]=[];
+for(const id of['seg-q','seg-sq'])qSet.push(segment(id,qOpts,prefs.quality,v=>{setQuality(v as QualityPref);qSet.forEach(f=>f(v));}));
+$('s-close').onclick=()=>toggleSettings(false);$('s-resume').onclick=()=>toggleSettings(false);$('open-settings').onclick=()=>toggleSettings(true);
 if(isTouch)document.body.classList.add('touch');
 const goFull=()=>{const d=document.documentElement as any;(d.requestFullscreen||d.webkitRequestFullscreen)?.call(d)?.then?.(()=>(screen.orientation as any)?.lock?.('landscape')?.catch?.(()=>{}))?.catch?.(()=>{});};
 $('s-fs').onclick=goFull;$('menu-fs').onclick=goFull;
 if(isTouch&&'serviceWorker' in navigator&&import.meta.env.PROD)navigator.serviceWorker.register(import.meta.env.BASE_URL+'sw.js?v='+__BUILD_ID__).catch(()=>{});
 buildViewmodel();
-$('load').textContent='ready — '+triCount.toLocaleString()+' map tris · '+MAP;
+$('load').textContent='Ready';$('loadr').textContent=triCount.toLocaleString()+' map tris';$('bar').classList.add('done');(($('bar').firstElementChild)as HTMLElement).style.transform='scaleX(1)';
 declare const __BUILD_ID__:string;
 // QA hooks
 (window as any).__qa={start:()=>{me.name='QA';begin();},shoot,
   view:(x:number,z:number,yaw:number,p=0)=>{qaFreeze=true;me.pos.set(x,0,z);me.yaw=yaw;pitch=p;bots.forEach(b=>b.pos.set(0,-50,0));},
-  live:()=>{qaFreeze=false;},
+  live:()=>{qaFreeze=false;qaCamOv=null;},
+  cam:(x:number,y:number,z:number,yaw:number,p=0,fov=60)=>{qaFreeze=true;qaCamOv=[x,y,z,yaw,p,fov];viewmodel.visible=false;me.pos.set(x,0,z);bots.forEach(b=>b.pos.set(0,-50,0));},
   /** top-down whole-map camera (screenshots) */
   top:(on=true)=>{qaTop=on;qaFreeze=on;viewmodel.visible=!on;},
   /** flood fill from every spawn at 1 m: free ground cells reachable vs. total, plus the ones that cannot be reached */
-  reach:()=>{const R=0.45,seen=new Set<number>(),q:number[][]=[];const key=(x:number,z:number)=>(z+34)*100+(x+46);
+  reach:()=>{const R=0.45,seen=new Set<number>(),q:number[][]=[];const key=(x:number,z:number)=>(z+BZ)*200+(x+BX);
     for(const sp of spawns){q.push([Math.round(sp[0]),Math.round(sp[1])]);}
-    while(q.length){const[x,z]=q.pop()!;if(x<-45||x>45||z<-33||z>33||seen.has(key(x,z)))continue;if(col.blocked(x,z,R))continue;seen.add(key(x,z));q.push([x+1,z],[x-1,z],[x,z+1],[x,z-1]);}
-    let free=0;const lost:number[][]=[];for(let x=-45;x<=45;x++)for(let z=-33;z<=33;z++){if(!col.blocked(x,z,R)){free++;if(!seen.has(key(x,z)))lost.push([x,z]);}}
+    while(q.length){const[x,z]=q.pop()!;if(x<-BX+1||x>BX-1||z<-BZ+1||z>BZ-1||seen.has(key(x,z)))continue;if(col.blocked(x,z,R))continue;seen.add(key(x,z));q.push([x+1,z],[x-1,z],[x,z+1],[x,z-1]);}
+    let free=0;const lost:number[][]=[];for(let x=-BX+1;x<=BX-1;x++)for(let z=-BZ+1;z<=BZ-1;z++){if(!col.blocked(x,z,R)){free++;if(!seen.has(key(x,z)))lost.push([x,z]);}}
     return{free,reached:seen.size,unreachable:lost.length,sample:lost.slice(0,40)};},
   /** walk each authored route with the bots' own movement (resolve + groundAt) and report where it stalls */
   routes:()=>mapRoutes.map((r,i)=>{let topY=0;for(const team of ['A','B']){const p=new THREE.Vector3(team==='A'?r[0][0]:-r[0][0],0,r[0][1]);
@@ -538,6 +578,11 @@ declare const __BUILD_ID__:string;
       while(Math.hypot(tx-p.x,tz-p.z)>1.4&&n++<900){const to=new THREE.Vector3(tx-p.x,0,tz-p.z).normalize().multiplyScalar(0.12);p.add(to);col.resolve(p,0.42,1.8);p.y=col.groundAt(p,0.42);topY=Math.max(topY,p.y);}
       if(n>=900)return{route:i,team,stuckBefore:w,at:[+p.x.toFixed(1),+p.y.toFixed(1),+p.z.toFixed(1)],want:[tx,tz]};}}
     return{route:i,ok:true,topY:+topY.toFixed(2)};}),
+  /** longest unobstructed straight sightline (eye height h) from free ground points, cast along ±x and ±z */
+  sight:(h=1.6)=>{const best:any[]=[];const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    for(let x=-BX+1;x<=BX-1;x+=2)for(let z=-BZ+1;z<=BZ-1;z+=2){if(col.blocked(x,z,0.45))continue;
+      for(const[dx,dz]of dirs){const d=Math.min(col.raycast(new THREE.Vector3(x,h,z),new THREE.Vector3(dx,0,dz),90),dx?BX-x*dx:BZ-z*dz);best.push([+Math.min(d,90).toFixed(1),x,z,dx,dz]);}}
+    best.sort((p,q)=>q[0]-p[0]);const ov=best.filter(b=>b[0]>35);const by:Record<string,number>={};for(const o of ov){const k=(o[3]?'z='+o[2]:'x='+o[1]);by[k]=(by[k]||0)+1;}return{max:best[0],over35:ov.length,total:best.length,lines:by,top:best.slice(0,4)};},
   weapon:async(i:number)=>{wi=THREE.MathUtils.clamp(i,0,WEAPONS.length-1);await ensureGun(wi);ammo=ammoOf[wi]=W().mag;buildViewmodel();return W().name;},
   count:()=>WEAPONS.length,loaded:()=>Object.keys(gear.guns),wheel:(on:boolean)=>{on?arsenalUI.openWheel(wi):arsenalUI.closeWheel();},wheelHover:(dx:number,dy:number)=>arsenalUI.moveWheel(dx,dy),grid:(on:boolean)=>{on?arsenalUI.openPicker(wi,selectWeapon):arsenalUI.closeGrid();},loadoutUI:()=>arsenalUI.openLoadout(loadout,l=>saveLoadout(l)),pick:(i:number)=>selectWeapon(i),
   /** team-deathmatch snapshot for QA: scores, per-team rosters */
@@ -556,7 +601,7 @@ declare const __BUILD_ID__:string;
   sun:()=>sunOff.toArray(),state:()=>({mode,hp:me.hp,ammo,weapon:W().name,gun:W().gear,bots:bots.length,map:MAP,tris:triCount,charTris:soldiers.tris,rig:soldiers.info,frameTris:renderer.info.render.triangles,pos:me.pos.toArray(),props:props.instances,propDraws:props.drawCalls,calls:renderer.info.render.calls,tier:gfx.tier,scale:gfx.scale,dpr:renderer.getPixelRatio(),shadow:sun.castShadow,post:gfx.usePost})};
 if(params.get('qa')){me.name='QA';begin();if(MAP==='suburb'){me.pos.set(-42,0,2.6);me.yaw=-1.4;}else me.yaw=-Math.PI/2;pitch=-0.04;}
 const _origin=new THREE.Vector3();
-let qaTop=false;let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
+let qaTop=false;let qaCamOv:number[]|null=null;let last=performance.now(),netT=0,fpsAcc=0,fpsN=0,fps=60;
 function loop(now:number){
   requestAnimationFrame(loop);
   // rAF timestamps can predate the performance.now() baseline: a negative dt would grow recoil/muzzle flash instead of decaying them
@@ -600,21 +645,26 @@ function loop(now:number){
     netT-=dt;
     if(peer&&netT<=0){netT=0.06;send({t:'state',id:me.id,name:me.name,p:me.pos.toArray(),yaw:me.yaw,hp:me.hp,k:me.k,d:me.d,team:me.team});
       if(isHost)send({t:'bots',bots:bots.map(b=>({id:b.id,p:b.pos.toArray(),yaw:b.yaw,hp:b.hp}))});}
-    $('stats').innerHTML='❤ '+Math.max(0,Math.round(me.hp))+' &nbsp; K '+me.k+' / D '+me.d+(prefs.fps||params.has('debug')?' &nbsp; '+fps+'fps · '+['low','med','high'][gfx.tier]+' · ×'+gfx.scale.toFixed(2):'')+' &nbsp; '+netStatus;
-    $('ammo').innerHTML=(reloading?'···':Math.ceil(ammo))+'<span style="font-size:15px;opacity:.7"> / '+W().mag+(W().flame?' fuel':'')+'</span>';
-    const rowsOf=(t:TeamId)=>entsAll().filter(e=>e.team===t).sort((a,b)=>b.k-a.k);
-    const teamHdr=(t:TeamId)=>'<b style="color:'+TC[t]+'">'+TNAME[t]+' '+teamScore[t]+'</b>';
-    $('board').innerHTML=teamHdr('A')+' <span style="opacity:.6">—</span> '+teamHdr('B')+' <span style="opacity:.6;font-size:11px">first to '+SCORE_LIMIT+'</span>'
-      +(me.hp<=0?'<br/><span style="color:#d9694a">DOWN — respawning</span>':'');
-    if(sb.style.display==='block')sb.innerHTML=(['A','B'] as TeamId[]).map(t=>'<div style="color:'+TC[t]+';font-weight:800;margin-top:6px">'+TNAME[t]+' — '+teamScore[t]+'</div>'
-      +rowsOf(t).map(e=>'<div style="display:flex;justify-content:space-between;color:'+(e===me?'#fff':'#ddd')+'"><span>'+e.name+(e.bot?' <small style="opacity:.5">BOT</small>':'')+(e.hp<=0?' ✕':'')+'</span><span>'+e.k+' / '+e.d+'</span></div>').join('')).join('')
-      +'<div style="opacity:.5;font-size:11px;margin-top:8px">'+(MAP==='industrial'?'DOCKYARD':'LARKSPUR')+' · team deathmatch · K / D</div>';
+    const hp=Math.max(0,Math.round(me.hp));$('hp-n').textContent=String(hp);$('vitals').classList.toggle('low',hp<30);
+    const hb=$('hp-bar');if(!hb.firstChild)for(let i=0;i<10;i++)hb.appendChild(document.createElement('i'));
+    hb.childNodes.forEach((n,i)=>(n as HTMLElement).classList.toggle('on',hp>i*10));
+    $('kd').textContent='K '+me.k+' · D '+me.d;
+    $('netline').textContent=(prefs.fps||params.has('debug')?fps+' fps · '+['low','med','high'][gfx.tier]+' · ×'+gfx.scale.toFixed(2)+' · ':'')+netStatus;
+    const am=$('ammo'),shown=reloading?'--':String(Math.ceil(ammo));
+    if(am.dataset.v!==shown+'/'+W().mag){am.dataset.v=shown+'/'+W().mag;am.innerHTML='<b>'+shown+'</b><span>/ '+W().mag+(W().flame?' fuel':'')+'</span>';}
+    am.classList.toggle('low',!reloading&&ammo<=W().mag*0.25);
+    const rl=$('rld'),rt=reloading?'Reloading':(ammo<=W().mag*0.25&&me.hp>0?(isTouch?'Reload':'Reload  [R]'):'');
+    if(rl.textContent!==rt){rl.textContent=rt;rl.classList.toggle('busy',!!reloading);}
+    $('sc-a').textContent=String(teamScore.A);$('sc-b').textContent=String(teamScore.B);$('sc-t').textContent=fmtT(performance.now()-matchStart);$('sc-l').textContent='FIRST TO '+SCORE_LIMIT;
+    const dn=me.hp<=0?'Down · respawning':'';if($('sc-note').textContent!==dn)$('sc-note').textContent=dn;
+    if(sb.style.display==='block')sb.innerHTML=sbHtml();
     drawMap();
   }
   for(let i=tracers.length-1;i>=0;i--){tracers[i].life-=dt;(tracers[i].l.material as THREE.Material).opacity=Math.max(0,tracers[i].life*12);
     if(tracers[i].life<=0){scene.remove(tracers[i].l);tracers.splice(i,1);}}
   props.update(camera.position);
   const fc=mode==='menu'?_origin:me.pos;sun.position.copy(fc).add(sunOff);sun.target.position.copy(fc);
+  if(qaCamOv){camera.position.set(qaCamOv[0],qaCamOv[1],qaCamOv[2]);camera.rotation.set(qaCamOv[4],qaCamOv[3],0,'YXZ');camera.fov=qaCamOv[5]||60;camera.updateProjectionMatrix();}
   if(qaTop){camera.position.set(0,64,0.01);camera.rotation.set(-Math.PI/2,0,0);camera.fov=74;camera.updateProjectionMatrix();}
   gfx.render();
 }

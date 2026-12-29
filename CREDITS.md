@@ -41,3 +41,16 @@ Processed by `scripts/optimize_gear.mjs`: one variant per multi-state asset, sim
 - `public/models/*.glb`, `blender/*`: made by the project author in Blender (v1/v2). The v3 build doesn't load them yet.
 - Procedural code-generated textures (`src/world/textures.ts`: stencil atlas, hazard hatch, paint-wear alpha) and the synthesized audio.
 | `gear/ak47/aug/deagle/dragunov/kar98/launcher/m416/mg3/mp5/s686/aa12/scar/uzi/vector.glb` | Ultimate Gun Pack base meshes + Blender signature modifications (blender/prep_arsenal.py) | Quaternius | [CC0 1.0](https://quaternius.com/) | https://quaternius.com/ | AKM/AUG/Desert Eagle/SKS/Kar98/launcher/M416/MG3/MP5K/S686/S12K/SCAR/Uzi/Vector viewmodels, lazy-loaded |
+
+## v7 asset pass (all Poly Haven, CC0 1.0, https://polyhaven.com/license)
+Fetched by `python3 -I scripts/fetch_assets.py --v7`; diffuse+normal+ARM (AO/rough/metal), resized/recompressed.
+| File | Asset | URL | Used for |
+|---|---|---|---|
+| cladding | corrugated_iron_03 | https://polyhaven.com/a/corrugated_iron_03 | warehouse wall cladding, fine ribs (2K) |
+| roofing | corrugated_iron | https://polyhaven.com/a/corrugated_iron | warehouse roof sheeting + parapet cap (2K) |
+| slab | concrete_slab_wall_02 | https://polyhaven.com/a/concrete_slab_wall_02 | formwork concrete low/blast walls, jersey, plinth (2K, greyscaled tint) |
+| plaster | concrete_wall_007 | https://polyhaven.com/a/concrete_wall_007 | spawn house + warehouse interior walls |
+| floorIn | concrete_floor_02 | https://polyhaven.com/a/concrete_floor_02 | warehouse interior floor |
+| wood | brown_planks_09 | https://polyhaven.com/a/brown_planks_09 | crate boards, pallets, board ramps |
+| hessian | hessian_380 | https://polyhaven.com/a/hessian_380 | sandbag fabric |
+Megascans skipped: not CC0, no verified free licence for this use. Quaternius guns/soldier CC0 as above.

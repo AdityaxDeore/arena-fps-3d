@@ -1,50 +1,51 @@
 <!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
-<meta name="theme-color" content="#0b0710"/><meta name="mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="theme-color" content="#0d0f0e"/><meta name="mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <link rel="manifest" href="manifest.json"/><link rel="icon" href="icons/icon-192.png"/><link rel="apple-touch-icon" href="icons/icon-192.png"/><title>STRIKE PROTOCOL</title>
-<style>
-*{margin:0;box-sizing:border-box;font-family:Inter,system-ui,sans-serif}body{background:#0b0710;color:#fff;overflow:hidden;position:fixed;inset:0;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}canvas{display:block}
-#hud{position:fixed;inset:0;pointer-events:none;display:none}
-#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 0 6px #000}
-#stats{position:absolute;left:18px;bottom:16px;font-weight:800;text-shadow:0 2px 8px #000}
-#ammo{position:absolute;right:20px;bottom:16px;font-size:34px;font-weight:900;text-shadow:0 2px 8px #000}
-#feed{position:absolute;right:18px;top:16px;text-align:right;font-size:13px;line-height:1.7;text-shadow:0 1px 5px #000}
-#board{position:absolute;left:18px;top:16px;font-size:13px;line-height:1.7;background:rgba(0,0,0,.35);padding:8px 12px;border-radius:10px}
-#weapon{position:absolute;right:20px;bottom:60px;font-weight:800;font-size:13px;letter-spacing:1px;text-shadow:0 2px 8px #000}
-#map{position:absolute;right:18px;bottom:88px;width:160px;height:116px;background:rgba(0,0,0,.4);border:1px solid #ffffff44;border-radius:10px}
-#hit{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);color:#ffd166;font-weight:900;opacity:0}
-#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(rgba(8,14,22,.18),rgba(8,14,22,.66))}
-.card{text-align:center;padding:28px;max-width:560px;width:92%}
-h1{font-size:clamp(28px,6vw,56px);letter-spacing:2px}h1 span{color:#ff7a2f}
-p{opacity:.88;margin:10px 0;line-height:1.55}input,select{pointer-events:auto;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#16101fcc;color:#fff;font-size:16px;margin:4px;text-transform:uppercase}
-button{pointer-events:auto;padding:14px 26px;margin:6px;border:0;border-radius:12px;background:#ff7a2f;color:#fff;font-weight:900;font-size:17px;cursor:pointer}
-button.alt{background:#26324a}.small{font-size:13px;opacity:.75}
-#settings{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,12,.72);z-index:20;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#settings .card{background:#141a24;border:1px solid #ffffff22;border-radius:16px;padding:18px 22px;max-width:440px;text-align:left;max-height:96vh;overflow:auto}
-#settings label{display:flex;justify-content:space-between;align-items:center;gap:14px;margin:9px 0;font-size:14px}#settings input[type=range]{width:55%;text-transform:none}
-#settings select{text-transform:none;padding:6px 10px;font-size:14px}.only-touch{display:none}body.touch .only-touch{display:flex}
-#rotate{position:fixed;inset:0;z-index:30;background:#0b0710;display:none;align-items:center;justify-content:center;text-align:center;font-weight:800;letter-spacing:1px;padding:30px}
-@media (pointer:coarse) and (orientation:portrait){#rotate{display:flex}}
-@media (pointer:coarse){h1{font-size:clamp(22px,7vmin,40px)}.card{padding:12px}.card p{margin:4px 0;font-size:12px;line-height:1.35}button{padding:9px 16px;margin:3px;font-size:14px}input,select{padding:7px;font-size:13px}}
-#dmg{position:fixed;inset:0;pointer-events:none;background:radial-gradient(transparent 55%,rgba(255,0,0,.55));opacity:0;transition:opacity .15s}
-</style></head><body>
+</head><body>
 <div id="dmg"></div>
-<div id="hud"><div id="cross">+</div><div id="hit">HIT</div><div id="board"></div><div id="feed"></div>
-<div id="weapon"></div><div id="stats">❤ 100 &nbsp; K 0 / D 0</div><div id="ammo">30</div><canvas id="map" width="160" height="116"></canvas></div>
+<div id="hud" aria-hidden="true">
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
+  <div id="hitm"><i></i><i></i><i></i><i></i></div>
+  <div id="score"><div class="sc a"><em>BLUE</em><b id="sc-a">0</b></div><div class="mid"><b id="sc-t">0:00</b><small id="sc-l">FIRST TO 30</small></div><div class="sc b"><b id="sc-b">0</b><em>RED</em></div><div id="sc-note"></div></div>
+  <div id="feed"></div>
+  <div id="mm"><canvas id="map" width="336" height="336"></canvas></div>
+  <div id="vitals"><div class="top"><div class="hp"><b id="hp-n">100</b><small>HP</small></div><div class="kd" id="kd">K 0 · D 0</div></div><div id="hp-bar"></div><div id="netline"></div></div>
+  <div id="wpn"><div id="rld"></div><div id="w-name"></div><div id="w-meta"></div><div id="ammo"><b>30</b><span>/ 30</span></div></div>
+</div>
 <div id="touch"></div>
-<div id="settings"><div class="card"><h1 style="font-size:22px">SETTINGS</h1>
-<label>Look sensitivity <input id="s-sens" type="range" min="0.4" max="2.5" step="0.05"/></label>
-<label>Quality <select id="s-q"><option value="auto">Auto</option><option value="high">High</option><option value="med">Med</option><option value="low">Low</option></select></label>
-<label class="only-touch">Touch button size <input id="s-tsz" type="range" min="0.8" max="1.4" step="0.05"/></label>
-<label class="only-touch">Touch opacity <input id="s-top" type="range" min="0.2" max="0.9" step="0.05"/></label>
-<label>Show FPS / tier <input id="s-fps" type="checkbox"/></label>
-<div style="text-align:center"><button id="s-fs" class="alt">FULLSCREEN</button><button id="s-close">RESUME</button></div></div></div>
+<div id="sb"></div>
+<div id="settings"><div class="card" role="dialog" aria-label="Pause menu">
+  <div class="sh"><h2>PAUSED</h2><button class="btn quiet" id="s-close" type="button">RESUME</button></div>
+  <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="match" aria-selected="false">MATCH</button><button type="button" role="tab" data-tab="set" aria-selected="true">SETTINGS</button></div>
+  <div class="body">
+    <div class="pane" id="pane-match" hidden><div id="pause-score"></div></div>
+    <div class="pane" id="pane-set">
+      <label class="pr">Look sensitivity <input id="s-sens" type="range" min="0.4" max="2.5" step="0.05"/></label>
+      <div class="pr">Quality <div class="seg" id="seg-sq" role="radiogroup" aria-label="Quality"></div></div>
+      <label class="pr only-touch">Touch button size <input id="s-tsz" type="range" min="0.8" max="1.4" step="0.05"/></label>
+      <label class="pr only-touch">Touch opacity <input id="s-top" type="range" min="0.2" max="0.9" step="0.05"/></label>
+      <label class="pr">Show FPS / tier <input id="s-fps" type="checkbox"/></label>
+    </div>
+  </div>
+  <div class="sf"><button id="s-fs" class="btn sm" type="button">FULLSCREEN</button><button id="s-resume" class="btn primary sm" type="button">RESUME</button></div>
+</div></div>
 <div id="rotate">ROTATE YOUR PHONE<br/>to landscape to play</div>
-<div id="menu"><div class="card"><h1>STRIKE PROTOCOL</h1>
-<p>Team deathmatch on the symmetrical Dockyard arena (or suburb Larkspur). Host a room code, friends join same code — real WebRTC. Team deathmatch: you + 2 bots (blue) vs 3 bots (red), first team to 30 kills. Bots pathfind and fight.</p>
-<input id="name" value="ADITYA" maxlength="12"/><input id="room" value="ARENA1" maxlength="10"/>
-<select id="mapsel"><option value="industrial">DOCKYARD (industrial)</option><option value="suburb">LARKSPUR (suburb)</option></select><select id="quality"><option value="auto">AUTO quality</option><option value="high">HIGH</option><option value="med">MED</option><option value="low">LOW</option></select><br/>
-<div id="loadout-host"></div>
-<button id="host">HOST ROOM</button><button id="join" class="alt">JOIN ROOM</button><button id="solo" class="alt">SOLO vs BOTS</button><button id="open-settings" class="alt">SETTINGS</button><button id="menu-fs" class="alt">FULLSCREEN</button>
-<p class="small">WASD · mouse · click fire · RMB ADS · Shift sprint · Space jump · R reload · hold Q weapon wheel · 1–0 quick slots · wheel cycles · Tab scoreboard<br/> <span id="load">0%</span></p>
-<p class="small" id="status"></p></div></div>
+<div id="menu"><div class="col">
+  <div class="head"><h1>STRIKE <em>PROTOCOL</em></h1><div class="rule"></div><div class="tag">Team deathmatch · first to 30</div></div>
+  <div class="left">
+    <div class="row"><label class="fld"><span>Callsign</span><input id="name" value="ADITYA" maxlength="12" autocomplete="off" spellcheck="false"/></label><label class="fld"><span>Room code</span><input id="room" value="ARENA1" maxlength="10" autocomplete="off" spellcheck="false"/></label></div>
+    <div class="opts"><div class="grp"><span class="lbl">Map</span><div class="seg" id="seg-map" role="radiogroup" aria-label="Map"></div></div><div class="grp"><span class="lbl">Quality</span><div class="seg" id="seg-q" role="radiogroup" aria-label="Quality"></div></div></div>
+  </div>
+  <div class="right">
+    <div class="grp"><span class="lbl">Loadout</span><div id="loadout-host"></div></div>
+    <div class="acts"><button class="btn primary" id="host" type="button">Host room</button><button class="btn" id="join" type="button">Join room</button><button class="btn" id="solo" type="button">Solo vs bots</button></div>
+    <div class="quietrow"><button class="btn quiet" id="open-settings" type="button">Settings</button><button class="btn quiet" id="menu-fs" type="button">Fullscreen</button></div>
+  </div>
+  <div class="foot">
+    <div class="hint"><b>WASD</b> move · <b>Shift</b> sprint · <b>RMB</b> aim · <b>R</b> reload · <b>Q</b> guns · <b>Tab</b> score</div>
+    <div id="status" role="status"></div>
+    <div id="bar"><i></i></div>
+    <div id="loadline"><span id="load">Loading 0%</span><span id="loadr"></span></div>
+  </div>
+</div></div>
 <script type="module" src="/src/main.ts"></script></body></html>

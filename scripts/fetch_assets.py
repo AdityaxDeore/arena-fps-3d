@@ -229,7 +229,38 @@ def fetch_models(models=None, tag='model'):
         json.dump([[k, a] for k, a, _ in MODELS], f)
 
 
+# v7 asset pass (python3 -I scripts/fetch_assets.py --v7): only these sets are fetched and MERGED into the existing manifest.
+# 'cladding' and 'wood' are replaced in place; the rest are new keys. All CC0 (Poly Haven).
+V7 = [
+    ('cladding', 'ph', 'corrugated_iron_03', 2048, 1024, False, 'warehouse wall cladding (fine ribs)'),
+    ('roofing', 'ph', 'corrugated_iron', 2048, 1024, False, 'warehouse roof sheeting + parapet cap'),
+    ('slab', 'ph', 'concrete_slab_wall_02', 2048, 1024, True, 'formwork-board concrete: low walls, blast walls, jersey barriers, bund + plinth'),
+    ('plaster', 'ph', 'concrete_wall_007', 1024, 1024, False, 'spawn house walls, warehouse interior walls'),
+    ('floorIn', 'ph', 'concrete_floor_02', 1024, 1024, False, 'warehouse interior floor slab'),
+    ('wood', 'ph', 'brown_planks_09', 1024, 1024, False, 'crate boards, pallets, board ramps'),
+    ('hessian', 'ph', 'hessian_380', 1024, 1024, False, 'sandbag fabric'),
+]
+
+
+def main_v7():
+    global RAW
+    RAW = os.path.join(ROOT, 'work/raw')
+    os.makedirs(OUT_TEX, exist_ok=True)
+    mpath = os.path.join(ROOT, 'src/world/asset_manifest.json')
+    manifest = json.load(open(mpath)); rows = []
+    for key, _s, aid, res, arm_res, tint, use in V7:
+        tile, url, authors = polyhaven(key, aid, res, arm_res, tint)
+        tile = {'cladding': 5.4}.get(key, tile)  # corrugated_iron_03: ribs measure 0.055 m at its 2.0 m native size; 5.4 m tile → 0.15 m pitch (plausible sheet profile)
+        manifest['tex'][key] = {'id': aid, 'tile': tile, 'res': res, **arm_stats(os.path.join(OUT_TEX, f'{key}_arm.jpg'))}
+        rows.append(f'| `{key}_diff/nor/arm` | {aid} | Poly Haven | {authors} | [CC0 1.0](https://polyhaven.com/license) | {url} | {use} (tile {tile} m) |')
+        print('v7', key, aid, 'tile', tile, 'm', file=sys.stderr)
+    json.dump(manifest, open(mpath, 'w'), indent=1)
+    open(os.path.join(ROOT, 'work/v7_credits_rows.md'), 'w').write('\n'.join(rows) + '\n')
+
+
 def main():
+    if '--v7' in sys.argv:
+        return main_v7()
     if '--models' in sys.argv:
         return fetch_models(None if '--only' not in sys.argv else MODELS_ONLY, 'model')
     if '--gear' in sys.argv:

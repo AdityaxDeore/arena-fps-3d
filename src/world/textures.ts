@@ -45,6 +45,17 @@ export function paintWear() {
   return tex(c, 2, false);
 }
 
+/** 1-D alpha ramp for strip decals: v = 0 opaque → v = 1 clear; `widthM` is the strip width in metres (uv.v is metres) */
+export function edgeFade(widthM: number) {
+  const [c, g] = canvas(4, 128);
+  const gr = g.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, '#000'); gr.addColorStop(0.45, '#444'); gr.addColorStop(1, '#fff'); // canvas top = v 1
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(1 / 76, 1 / widthM);
+  return t;
+}
+
 /** yellow/black safety hatch, 256px = 1 m, 45° stripes */
 export function hatch() {
   const r = mulberry32(71), S = 256;
